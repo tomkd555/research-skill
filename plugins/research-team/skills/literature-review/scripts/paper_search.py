@@ -55,6 +55,14 @@ SOURCES = ("openalex", "arxiv", "pubmed", "semanticscholar")
 DEFAULT_SOURCES = ("openalex", "arxiv")
 
 
+def _configure_stdout():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
+
 # ---------------------------------------------------------------- http
 
 def _get(url, retries=3):
@@ -434,6 +442,7 @@ def number(papers):
 
 
 def write_db(path, queries, papers):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
         json.dump({"queries": queries, "count": len(papers), "papers": papers}, fh,
                   ensure_ascii=False, indent=2)
@@ -482,7 +491,10 @@ def cmd_search(args):
         except json.JSONDecodeError as exc:
             _die("cannot read %s: %s" % (args.db, exc))
 
-    papers = number(rank(merge_all(collected, existing), args.min_citations))
+    merged = merge_all(collected, existing)
+    known = set(map(id, existing))  # the threshold screens what this search found; db papers stay
+    papers = number(rank([r for r in merged
+                          if id(r) in known or r["citations"] >= args.min_citations]))
     write_db(args.db, prior_queries + [{"query": q, "sources": sources} for q in args.query],
              papers)
 
@@ -653,6 +665,7 @@ def _die(message):
 
 
 def main(argv=None):
+    _configure_stdout()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
 

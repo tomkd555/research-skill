@@ -20,8 +20,9 @@ gaps.json ({"empty_sq": [...], "failed": [{"id", "reason"}]}). The stdout summar
 new ones take ids after the current maximum, and every other item keeps its id.
 
 --append FILE (Step 6) checks the items of FILE, adds them after the highest id, rewrites the
-digests of their sub-questions and prints one line per new id; every earlier id stays. It
-exits 1 when an added item fails.
+digests of their sub-questions and prints one line per new id; every earlier id stays. An
+item that failed in an earlier --append run is checked again under its id. It exits 1 when an
+added item fails.
 The merge sets each item's cluster: a paper's DOI or arXiv id, the account on a platform host
 when the collector left the URL's domain, any other collector value as it is.
 A web or local quote passes when it appears verbatim in the page body; it may differ only in
@@ -188,12 +189,26 @@ def study_error(item):
     return None
 
 
+def bare_ids(item):
+    """Strip the URL and scheme prefixes from doi and arxiv_id: the paper db and the resolvers
+    take the bare id."""
+    if isinstance(item.get("doi"), str):
+        item["doi"] = re.sub(r"^(https?://(dx\.)?doi\.org/|doi:)\s*", "", item["doi"].strip(), flags=re.I)
+    if isinstance(item.get("arxiv_id"), str):
+        item["arxiv_id"] = re.sub(r"^(https?://arxiv\.org/abs/|arxiv:)\s*", "",
+                                  item["arxiv_id"].strip(), flags=re.I)
+
+
 def lint_item(run_dir, item, dbs):
-    """Return (reason or None, quote_match). The shape, the page and the quote, no network."""
+    """Return (reason or None, quote_match). The shape, the page and the quote, no network.
+
+    The item's doi and arxiv_id are brought to their bare form first.
+    """
+    bare_ids(item)
     for key in REQUIRED:
         if item.get(key) in (None, ""):
             return f"missing required field {key}", None
-    for key in ("claim", "quote", "url", "title", "publisher"):
+    for key in ("sq", "claim", "quote", "url", "title", "publisher", "cluster"):
         if not isinstance(item[key], str):
             return f"field {key} must be a string", None
     for key, allowed in ENUMS.items():
@@ -359,30 +374,44 @@ def check_items(run_dir, items, offline, dbs):
 def append(run_dir, path, offline):
     """Add the items of FILE to evidence.jsonl after the current maximum id; others keep theirs.
 
-    An item already in evidence.jsonl (same url and quote) is skipped, so a rerun adds nothing.
+    An item already in evidence.jsonl (same url and quote) is skipped, so a rerun adds nothing;
+    one that failed there is checked again under its id, so a corrected item can pass.
     """
     ev_path = os.path.join(run_dir, "evidence.jsonl")
-    old = [it for _, it, _ in read_jsonl(ev_path) if it]
-    seen = {(it.get("url"), it.get("quote")) for it in old}
-    next_id = max([int(it["id"][1:]) for it in old] + [0]) + 1
+    everything = [it for _, it, _ in read_jsonl(ev_path) if it]
+
+    def key(it):
+        return str(it.get("url")), str(it.get("quote"))
+
+    failed_at = {key(it): n for n, it in enumerate(everything)
+                 if it.get("check", {}).get("status") == "fail"}
+    seen = {key(it) for it in everything} - set(failed_at)
+    next_id = max([int(it["id"][1:]) for it in everything] + [0]) + 1
     new, lines = [], []
     for k, item, err in read_jsonl(path):
         if err:
             lines.append(f"line {k}: {err}")
-        elif (item.get("url"), item.get("quote")) not in seen:
-            seen.add((item.get("url"), item.get("quote")))
+            continue
+        if key(item) in failed_at:
+            n = failed_at.pop(key(item))
+            item["id"] = everything[n]["id"]
+            everything[n] = item
+        elif key(item) not in seen:
             item["id"] = f"E{next_id}"
             next_id += 1
-            new.append(item)
+            everything.append(item)
+        else:
+            continue
+        seen.add(key(item))
+        new.append(item)
     check_items(run_dir, new, offline, {})
     for it in new:
         if isinstance(it.get("url"), str):
             it["cluster"] = item_cluster(it)
-    with open(ev_path, "a", encoding="utf-8") as f:
-        for it in new:
+    with open(ev_path, "w", encoding="utf-8") as f:
+        for it in everything:
             f.write(json.dumps(it, ensure_ascii=False) + "\n")
-    everything = old + new
-    for sq in dict.fromkeys(it.get("sq") for it in new):
+    for sq in dict.fromkeys(it.get("sq") for it in new if isinstance(it.get("sq"), str)):
         write_digest(run_dir, sq, [it for it in everything if it.get("sq") == sq])
     lines += [f"{it['id']} {it['check']['status']}: {it['check']['detail'][:160]}" for it in new]
     print("\n".join(lines) or "nothing new to add")

@@ -44,6 +44,7 @@ END_RE = re.compile(r"[.?!。][\"'”’)\]]*(?=\s|$|\[E\d)")
 TABLE_SEP_RE = re.compile(r"^\s*\|[\s:|-]+$")
 BRACKET_RE = re.compile(r"\[\s*[Ee]\d[^\]]*\]")
 ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+ORDERED_RE = re.compile(r"^\s*(\d+)[.)]\s+")
 NUMBER_RE = re.compile(r"[0-9][0-9,.]*")
 ABBREVIATIONS = {"vs", "e.g", "i.e", "etc", "approx", "cf", "al", "inc", "ltd", "co", "no", "fig",
                  "dr", "mr", "ms", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept",
@@ -99,7 +100,7 @@ def report_sentences(text):
     sentence boundary; a table's separator row, and its header row unless it carries a marker,
     are skipped.
     """
-    section, buf = None, []
+    section, buf, in_ordered = None, [], False
 
     def flush():
         if buf:
@@ -118,22 +119,29 @@ def report_sentences(text):
             and bool(TABLE_SEP_RE.match(lines[k + 1]))
 
     for k, line in enumerate(lines):
+        ordered = ORDERED_RE.match(line)
         if line.startswith("#"):
             yield from flush()
+            in_ordered = False
             if line.startswith("## "):
                 section = line.strip()
         elif not line.strip():
             yield from flush()
+            in_ordered = False
         elif line.lstrip().startswith("|"):
             yield from flush()
+            in_ordered = False
             # a header row is checked only when it carries a marker
             skip = is_header(k - 1) or (is_header(k) and not MARKER_RE.search(line))
             if not skip:
                 buf.append(line)
                 yield from flush()
-        elif ITEM_RE.match(line):
+        # as in Markdown, a number other than 1 starts no list inside a paragraph, so a wrapped
+        # line that begins "2025. " stays in its sentence
+        elif ITEM_RE.match(line) and (not ordered or not buf or in_ordered or ordered.group(1) == "1"):
             yield from flush()
             buf.append(ITEM_RE.sub("", line, count=1))
+            in_ordered = bool(ordered)
         else:
             buf.append(line)
     yield from flush()
@@ -204,20 +212,29 @@ def cell(v):
     return str(v).replace("|", "/").replace("\n", " ")
 
 
+def json_objects(path):
+    """The JSON objects of a collector's JSONL file; a line that is not a JSON object is skipped."""
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(obj, dict):
+                out.append(obj)
+    return out
+
+
 def lead_lines(run_dir):
-    """One line per lead in collect/leads_SQ*_*.jsonl; a line that is not a JSON object is skipped."""
+    """One line per lead in collect/leads_SQ*_*.jsonl."""
     out = []
     for path in sorted(glob.glob(os.path.join(run_dir, "collect", "leads_SQ*_*.jsonl"))):
         name = os.path.basename(path)[len("leads_"):-len(".jsonl")]
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                try:
-                    lead = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(lead, dict) and lead.get("lead"):
-                    out.append(f"- {name} ({cell(lead.get('kind', 'lead'))}): {cell(lead['lead'])}"
-                               + (f" Why: {cell(lead['why'])}" if lead.get("why") else ""))
+        for lead in json_objects(path):
+            if lead.get("lead"):
+                out.append(f"- {name} ({cell(lead.get('kind', 'lead'))}): {cell(lead['lead'])}"
+                           + (f" Why: {cell(lead['why'])}" if lead.get("why") else ""))
     return out
 
 
@@ -244,7 +261,7 @@ def write_sources(run_dir, evidence, cited, gaps):
         out += [f"### {name}", "", "| query | purpose | results | new sources |", "|---|---|---|---|"]
         out += ["| " + " | ".join(cell(r.get(k, "")) for k in
                                   ("query", "purpose", "results", "new_sources")) + " |"
-                for r in read_jsonl(path)]
+                for r in json_objects(path)]
         out.append("")
     with open(os.path.join(run_dir, "sources.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(out))

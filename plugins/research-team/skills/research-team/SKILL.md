@@ -48,6 +48,8 @@ will decide, the scope (region, period, subject), the aspects that matter most.
 
 ## How to start
 
+QUICK runs in the main session on every model. For STANDARD and DEEP:
+
 | Session | Action |
 |---|---|
 | Running on Claude Fable | run procedure.md in this session |

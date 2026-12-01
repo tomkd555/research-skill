@@ -96,12 +96,15 @@ a second failure, record the sub-question as a gap.
 1. `python {SKILL}/scripts/check.py --run-dir {RUN}`. Read its summary only.
 2. Read `{RUN}/digests/SQ*.md`.
 3. Choose the follow-up collectors, up to the tier's number, from two sources:
-   - a sub-question that `gaps.json` lists with no passing item: the same `SQ` id with a
-     narrower or reworded sub-question;
+   - a sub-question that `gaps.json` lists with no passing item: a narrower or reworded
+     sub-question;
    - a lead from the collectors' return lines that could change the Answer, or that names
      something the decision depends on and no sub-question covers (an alternative, a cause, a
-     consequence, a newer result that overtakes a collected one). It becomes a new
-     sub-question with the next `SQ` id, appended to the brief with the lead it came from.
+     consequence, a newer result that overtakes a collected one).
+
+   Each follow-up becomes a new sub-question with the next `SQ` id, appended to the brief with
+   the sub-question or the lead it came from. Its files then stand beside the first
+   collectors' files, which stay as they are.
 
    A lead that only adds detail to a finding in hand stays in `sources.md`, which lists every
    lead. Launch the follow-ups in one message with the step 2 prompt and models, `Mode: focus`
@@ -230,9 +233,9 @@ Judge the claims in the batch below, following your agent definition.
 ```
 
 5. `python {SKILL}/scripts/apply_verdicts.py --run-dir {RUN}`. Resolve any error it lists by
-   relaunching that verifier once. When that verifier fails again, delete its `batch_{k}.json`,
-   re-run the script, and list that batch's sentences under Disagreements and limits as
-   unverified.
+   relaunching that verifier once. When that verifier fails again, delete its `batch_{k}.json`
+   and any `verdicts_{k}.json`, re-run the script, and list that batch's sentences under
+   Disagreements and limits as unverified.
 
 ## 6. Patch and check
 

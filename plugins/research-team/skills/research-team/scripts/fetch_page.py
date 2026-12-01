@@ -10,7 +10,8 @@ quote check matches by construction, with no reliance on the agent following an 
 
 PDFs are cached through pypdf when it is installed. Pages whose text cannot be taken
 (JavaScript-rendered, paywalled, a PDF without pypdf, an image or other binary type) come
-back with a status and no file; fall back to WebFetch for those (research-collector.md).
+back with a status and no file; find another copy or another source for those
+(research-collector.md).
 
 Output: {RUN_DIR}/pages/{first 16 hex of the URL's SHA1}.txt and {RUN_DIR}/pages/index.json
 The body is wrapped at about 200 characters. The wrapping belongs to the cache alone; the
@@ -126,8 +127,8 @@ def extract_local_text(path):
     """
     ext = os.path.splitext(path)[1].lower()
     if ext in TEXT_EXTS:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            return f.read(), None, None
+        with open(path, "rb") as f:
+            return decode_body(f.read()), None, None
     if ext in MARKUP_EXTS:
         with open(path, "rb") as f:
             raw = f.read()
@@ -266,7 +267,7 @@ def fetch_one(url, run_dir, timeout, min_chars, force, throttle):
         where = "in the PDF text layer" if is_pdf else "of body"
         return {"url": url, "status": "thin", "path": None, "chars": len(text),
                 "detail": f"only {len(text)} characters {where}"
-                          + ("" if is_pdf else " (JavaScript-rendered or paywalled; fall back to WebFetch)")}
+                          + ("" if is_pdf else " (JavaScript-rendered or paywalled; find another copy or source)")}
 
     _write_cache(path, url, text)
     return {"url": url, "status": "fetched", "path": path, "chars": len(text),
@@ -383,7 +384,7 @@ def main():
             print(f"[{r['status']}] {r['url']}"
                   + (f" -> {r['path']} ({r['chars']} chars)" if r["path"] else f" - {r['detail']}"))
         if failed:
-            print(f"{len(failed)} URL(s) fall back to WebFetch (research-collector.md)")
+            print(f"{len(failed)} URL(s) not cached; find another copy or source (research-collector.md)")
 
     return 1 if failed else 0
 

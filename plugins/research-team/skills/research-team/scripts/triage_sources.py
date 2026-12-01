@@ -71,6 +71,14 @@ ACCOUNT_SUBDOMAIN_DOMAINS = {"github.io", "substack.com", "blogspot.com", "wordp
 ARXIV_PATH_RE = re.compile(r"^/(?:abs|pdf)/([^/?#]+?)(?:v\d+)?(?:\.pdf)?/?$", re.I)
 
 
+def _configure_stdout():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
+
 def registrable_domain(url):
     """Return the registrable domain of a URL (www. dropped), or "" when undecidable."""
     host = (urllib.parse.urlsplit(url).hostname or "").lower()
@@ -163,6 +171,7 @@ def triage(urls, prefix):
 
 
 def main():
+    _configure_stdout()
     parser = argparse.ArgumentParser(
         description="Rank candidate URLs before fetching and assign provisional origin_cluster")
     parser.add_argument("urls", nargs="*", help="candidate URLs")

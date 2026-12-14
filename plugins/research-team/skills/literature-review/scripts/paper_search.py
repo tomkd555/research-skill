@@ -29,6 +29,7 @@ stdout.
 
 import argparse
 import concurrent.futures
+import contextlib
 import datetime
 import json
 import os
@@ -65,6 +66,7 @@ def _configure_stdout():
 
 # ---------------------------------------------------------------- http
 
+
 def _get(url, retries=3):
     """GET with backoff on the throttling and transient status codes."""
     for attempt in range(retries):
@@ -74,9 +76,11 @@ def _get(url, retries=3):
                 return resp.read()
         except urllib.error.HTTPError as exc:
             if exc.code in (429, 500, 502, 503, 504) and attempt < retries - 1:
-                wait = 2 ** attempt
+                wait = 2**attempt
                 if exc.code in (429, 503):
-                    header = (exc.headers.get("Retry-After") if exc.headers else "") or ""
+                    header = (
+                        exc.headers.get("Retry-After") if exc.headers else ""
+                    ) or ""
                     if header.strip().isdigit():
                         wait = min(int(header), RETRY_AFTER_CAP)
                 time.sleep(wait)
@@ -127,7 +131,9 @@ def norm_title(title):
 
 
 def norm_text(text):
-    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text or "")).strip().lower()
+    return (
+        re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text or "")).strip().lower()
+    )
 
 
 def from_inverted_index(index):
@@ -141,9 +147,19 @@ def from_inverted_index(index):
 
 def record(**kw):
     rec = {
-        "title": "", "authors": [], "year": None, "venue": "", "doi": "", "arxiv_id": "",
-        "pmid": "", "openalex": "", "citations": 0, "is_preprint": False, "abstract": "",
-        "oa_url": "", "sources": [],
+        "title": "",
+        "authors": [],
+        "year": None,
+        "venue": "",
+        "doi": "",
+        "arxiv_id": "",
+        "pmid": "",
+        "openalex": "",
+        "citations": 0,
+        "is_preprint": False,
+        "abstract": "",
+        "oa_url": "",
+        "sources": [],
     }
     rec.update(kw)
     rec["doi"] = norm_doi(rec["doi"])
@@ -176,9 +192,13 @@ def canonical_url(rec):
 
 # ---------------------------------------------------------------- sources
 
+
 def fetch_openalex(query, limit, year_from):
-    url = ("https://api.openalex.org/works?search=" + urllib.parse.quote(query)
-           + "&per-page=%d" % limit)
+    url = (
+        "https://api.openalex.org/works?search="
+        + urllib.parse.quote(query)
+        + "&per-page=%d" % limit
+    )
     if MAILTO:
         url += "&mailto=" + urllib.parse.quote(MAILTO)
     if year_from:
@@ -190,8 +210,11 @@ def openalex_record(work):
     loc = (work.get("primary_location") or {}).get("source") or {}
     return record(
         title=work.get("display_name") or "",
-        authors=[a["author"]["display_name"] for a in work.get("authorships", [])[:5]
-                 if a.get("author")],
+        authors=[
+            a["author"]["display_name"]
+            for a in work.get("authorships", [])[:5]
+            if a.get("author")
+        ],
         year=work.get("publication_year"),
         venue=loc.get("display_name") or "",
         doi=work.get("doi") or "",
@@ -211,8 +234,11 @@ def openalex_id(rec):
     """The OpenAlex work id of a db record: the stored one, else looked up by DOI or arXiv id."""
     if rec.get("openalex"):
         return rec["openalex"]
-    doi = rec.get("doi") or ("10.48550/arxiv." + re.sub(r"v\d+$", "", rec["arxiv_id"])
-                             if rec.get("arxiv_id") else "")
+    doi = rec.get("doi") or (
+        "10.48550/arxiv." + re.sub(r"v\d+$", "", rec["arxiv_id"])
+        if rec.get("arxiv_id")
+        else ""
+    )
     if not doi:
         return ""
     url = "https://api.openalex.org/works/doi:" + urllib.parse.quote(doi) + "?select=id"
@@ -226,20 +252,28 @@ def fetch_related(work_id, direction, limit, year_from, query, sort):
     filters = ["%s:%s" % (RELATED_FILTERS[direction], work_id)]
     if year_from:
         filters.append("publication_year:>%d" % (year_from - 1))
-    url = ("https://api.openalex.org/works?filter=" + urllib.parse.quote(",".join(filters), safe=":,>")
-           + "&per-page=%d" % limit)
+    url = (
+        "https://api.openalex.org/works?filter="
+        + urllib.parse.quote(",".join(filters), safe=":,>")
+        + "&per-page=%d" % limit
+    )
     if query:
         url += "&search=" + urllib.parse.quote(query)
     else:  # with a search term OpenAlex orders by relevance
-        url += "&sort=" + ("publication_date:desc" if sort == "recent" else "cited_by_count:desc")
+        url += "&sort=" + (
+            "publication_date:desc" if sort == "recent" else "cited_by_count:desc"
+        )
     if MAILTO:
         url += "&mailto=" + urllib.parse.quote(MAILTO)
     return [openalex_record(work) for work in _get_json(url).get("results", [])]
 
 
 def fetch_arxiv(query, limit, year_from):
-    url = ("https://export.arxiv.org/api/query?search_query=all:"
-           + urllib.parse.quote(query) + "&max_results=%d" % limit)
+    url = (
+        "https://export.arxiv.org/api/query?search_query=all:"
+        + urllib.parse.quote(query)
+        + "&max_results=%d" % limit
+    )
     ns = {"a": "http://www.w3.org/2005/Atom", "ar": "http://arxiv.org/schemas/atom"}
     root = ET.fromstring(_arxiv_get(url))
     out = []
@@ -251,19 +285,29 @@ def fetch_arxiv(query, limit, year_from):
         if year_from and year and year < year_from:
             continue
         journal_ref = entry.findtext("ar:journal_ref", default="", namespaces=ns) or ""
-        out.append(record(
-            title=" ".join((entry.findtext("a:title", default="", namespaces=ns) or "").split()),
-            authors=[a.findtext("a:name", default="", namespaces=ns)
-                     for a in entry.findall("a:author", ns)[:5]],
-            year=year,
-            venue=journal_ref or "arXiv",
-            doi=entry.findtext("ar:doi", default="", namespaces=ns) or "",
-            arxiv_id=arxiv_id,
-            is_preprint=not journal_ref,
-            abstract=" ".join((entry.findtext("a:summary", default="", namespaces=ns) or "").split()),
-            oa_url="https://arxiv.org/pdf/" + re.sub(r"v\d+$", "", arxiv_id),
-            sources=["arxiv"],
-        ))
+        out.append(
+            record(
+                title=" ".join(
+                    (entry.findtext("a:title", default="", namespaces=ns) or "").split()
+                ),
+                authors=[
+                    a.findtext("a:name", default="", namespaces=ns)
+                    for a in entry.findall("a:author", ns)[:5]
+                ],
+                year=year,
+                venue=journal_ref or "arXiv",
+                doi=entry.findtext("ar:doi", default="", namespaces=ns) or "",
+                arxiv_id=arxiv_id,
+                is_preprint=not journal_ref,
+                abstract=" ".join(
+                    (
+                        entry.findtext("a:summary", default="", namespaces=ns) or ""
+                    ).split()
+                ),
+                oa_url="https://arxiv.org/pdf/" + re.sub(r"v\d+$", "", arxiv_id),
+                sources=["arxiv"],
+            )
+        )
     return out
 
 
@@ -272,39 +316,54 @@ def fetch_pubmed(query, limit, year_from):
     term = urllib.parse.quote(query)
     if year_from:
         term += urllib.parse.quote(' AND ("%d"[PDAT] : "3000"[PDAT])' % year_from)
-    ids = _get_json(base + "esearch.fcgi?db=pubmed&retmode=json&retmax=%d&term=%s"
-                    % (limit, term)).get("esearchresult", {}).get("idlist", [])
+    ids = (
+        _get_json(
+            base
+            + "esearch.fcgi?db=pubmed&retmode=json&retmax=%d&term=%s" % (limit, term)
+        )
+        .get("esearchresult", {})
+        .get("idlist", [])
+    )
     if not ids:
         return []
     joined = ",".join(ids)
-    summaries = _get_json(base + "esummary.fcgi?db=pubmed&retmode=json&id=" + joined
-                          ).get("result", {})
+    summaries = _get_json(
+        base + "esummary.fcgi?db=pubmed&retmode=json&id=" + joined
+    ).get("result", {})
     abstracts = _pubmed_abstracts(base, joined)
     out = []
     for pmid in ids:
         item = summaries.get(pmid)
         if not item:
             continue
-        articleids = {a.get("idtype"): a.get("value") for a in item.get("articleids", [])}
+        articleids = {
+            a.get("idtype"): a.get("value") for a in item.get("articleids", [])
+        }
         pubdate = item.get("pubdate") or ""
-        out.append(record(
-            title=item.get("title") or "",
-            authors=[a.get("name") for a in item.get("authors", [])[:5] if a.get("name")],
-            year=int(pubdate[:4]) if pubdate[:4].isdigit() else None,
-            venue=item.get("fulljournalname") or item.get("source") or "",
-            doi=articleids.get("doi") or "",
-            pmid=pmid,
-            is_preprint="Preprint" in (item.get("pubtype") or []),
-            abstract=abstracts.get(pmid, ""),
-            sources=["pubmed"],
-        ))
+        out.append(
+            record(
+                title=item.get("title") or "",
+                authors=[
+                    a.get("name") for a in item.get("authors", [])[:5] if a.get("name")
+                ],
+                year=int(pubdate[:4]) if pubdate[:4].isdigit() else None,
+                venue=item.get("fulljournalname") or item.get("source") or "",
+                doi=articleids.get("doi") or "",
+                pmid=pmid,
+                is_preprint="Preprint" in (item.get("pubtype") or []),
+                abstract=abstracts.get(pmid, ""),
+                sources=["pubmed"],
+            )
+        )
     return out
 
 
 def _pubmed_abstracts(base, joined_ids):
     """esummary carries no abstract, so efetch them in one call."""
     try:
-        xml = _get(base + "efetch.fcgi?db=pubmed&retmode=xml&rettype=abstract&id=" + joined_ids)
+        xml = _get(
+            base + "efetch.fcgi?db=pubmed&retmode=xml&rettype=abstract&id=" + joined_ids
+        )
         articles = list(ET.fromstring(xml).iter("PubmedArticle"))
     except Exception:
         return {}
@@ -320,8 +379,11 @@ def _pubmed_abstracts(base, joined_ids):
 def fetch_semanticscholar(query, limit, year_from):
     """Optional. Without an API key this throttles hard; a failure degrades to no results."""
     fields = "title,year,venue,authors,citationCount,externalIds,abstract,openAccessPdf,publicationTypes"
-    url = ("https://api.semanticscholar.org/graph/v1/paper/search?query="
-           + urllib.parse.quote(query) + "&limit=%d&fields=%s" % (limit, fields))
+    url = (
+        "https://api.semanticscholar.org/graph/v1/paper/search?query="
+        + urllib.parse.quote(query)
+        + "&limit=%d&fields=%s" % (limit, fields)
+    )
     if year_from:
         url += "&year=%d-" % year_from
     try:
@@ -332,20 +394,25 @@ def fetch_semanticscholar(query, limit, year_from):
     out = []
     for paper in data.get("data") or []:
         ext = paper.get("externalIds") or {}
-        types = paper.get("publicationTypes") or []
-        out.append(record(
-            title=paper.get("title") or "",
-            authors=[a.get("name") for a in (paper.get("authors") or [])[:5] if a.get("name")],
-            year=paper.get("year"),
-            venue=paper.get("venue") or "",
-            doi=ext.get("DOI") or "",
-            arxiv_id=ext.get("ArXiv") or "",
-            citations=paper.get("citationCount") or 0,
-            is_preprint=not paper.get("venue") and bool(ext.get("ArXiv")),
-            abstract=paper.get("abstract") or "",
-            oa_url=(paper.get("openAccessPdf") or {}).get("url") or "",
-            sources=["semanticscholar"],
-        ))
+        out.append(
+            record(
+                title=paper.get("title") or "",
+                authors=[
+                    a.get("name")
+                    for a in (paper.get("authors") or [])[:5]
+                    if a.get("name")
+                ],
+                year=paper.get("year"),
+                venue=paper.get("venue") or "",
+                doi=ext.get("DOI") or "",
+                arxiv_id=ext.get("ArXiv") or "",
+                citations=paper.get("citationCount") or 0,
+                is_preprint=not paper.get("venue") and bool(ext.get("ArXiv")),
+                abstract=paper.get("abstract") or "",
+                oa_url=(paper.get("openAccessPdf") or {}).get("url") or "",
+                sources=["semanticscholar"],
+            )
+        )
     return out
 
 
@@ -358,6 +425,7 @@ FETCHERS = {
 
 
 # ---------------------------------------------------------------- merge
+
 
 def dedup_keys(rec):
     keys = []
@@ -376,10 +444,16 @@ def merge_into(target, other):
         target["abstract"] = other["abstract"]
     target["citations"] = max(target["citations"], other["citations"])
     for field in ("title", "venue", "doi", "arxiv_id", "pmid", "openalex", "oa_url"):
-        if not target.get(field) and other.get(field):  # a db written before 2.1 has no openalex
+        if not target.get(field) and other.get(
+            field
+        ):  # a db written before 2.1 has no openalex
             target[field] = other[field]
     # A journal DOI replaces the DOI that DataCite assigns to an arXiv preprint.
-    if _ARXIV_DOI.match(target["doi"]) and other["doi"] and not _ARXIV_DOI.match(other["doi"]):
+    if (
+        _ARXIV_DOI.match(target["doi"])
+        and other["doi"]
+        and not _ARXIV_DOI.match(other["doi"])
+    ):
         target["doi"] = other["doi"]
     if not target["year"]:
         target["year"] = other["year"]
@@ -415,7 +489,9 @@ def merge_all(records, existing=None):
         # Index every key the record carried too, since merging may drop its DOI.
         for key in dedup_keys(hit) + keys:
             index[key] = hit
-        if len(hits) > 1:  # keys indexed earlier for a joined record may be gone from its dedup_keys
+        if (
+            len(hits) > 1
+        ):  # keys indexed earlier for a joined record may be gone from its dedup_keys
             for key, val in index.items():
                 if any(val is extra for extra in hits[1:]):
                     index[key] = hit
@@ -444,11 +520,16 @@ def number(papers):
 def write_db(path, queries, papers):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
-        json.dump({"queries": queries, "count": len(papers), "papers": papers}, fh,
-                  ensure_ascii=False, indent=2)
+        json.dump(
+            {"queries": queries, "count": len(papers), "papers": papers},
+            fh,
+            ensure_ascii=False,
+            indent=2,
+        )
 
 
 # ---------------------------------------------------------------- commands
+
 
 def cmd_search(args):
     sources = [s for s in (args.source.split(",") if args.source else DEFAULT_SOURCES)]
@@ -459,8 +540,10 @@ def cmd_search(args):
     jobs = [(src, q) for src in sources for q in args.query]
     collected, failures, failed = [], [], set()
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-        futures = {pool.submit(FETCHERS[src], q, args.limit, args.year_from): (src, q)
-                   for src, q in jobs}
+        futures = {
+            pool.submit(FETCHERS[src], q, args.limit, args.year_from): (src, q)
+            for src, q in jobs
+        }
         # Submission order keeps de-duplication independent of which request finishes first.
         for future, (src, query) in futures.items():
             try:
@@ -478,46 +561,73 @@ def cmd_search(args):
     existing, prior_queries = [], []
     if args.merge:
         try:
-            with open(args.db, encoding="utf-8") as fh:
-                old = json.load(fh)
-            existing = old.get("papers", [])
-            prior_queries = old.get("queries", [])
-            for rec in existing:
-                rec.pop("id", None)
-                rec.pop("grade", None)
-                rec.pop("url", None)
-        except FileNotFoundError:
-            pass
+            with contextlib.suppress(FileNotFoundError):
+                with open(args.db, encoding="utf-8") as fh:
+                    old = json.load(fh)
+                existing = old.get("papers", [])
+                prior_queries = old.get("queries", [])
+                for rec in existing:
+                    rec.pop("id", None)
+                    rec.pop("grade", None)
+                    rec.pop("url", None)
         except json.JSONDecodeError as exc:
             _die("cannot read %s: %s" % (args.db, exc))
 
     merged = merge_all(collected, existing)
-    known = set(map(id, existing))  # the threshold screens what this search found; db papers stay
-    papers = number(rank([r for r in merged
-                          if id(r) in known or r["citations"] >= args.min_citations]))
-    write_db(args.db, prior_queries + [{"query": q, "sources": sources} for q in args.query],
-             papers)
+    known = set(
+        map(id, existing)
+    )  # the threshold screens what this search found; db papers stay
+    papers = number(
+        rank(
+            [
+                r
+                for r in merged
+                if id(r) in known or r["citations"] >= args.min_citations
+            ]
+        )
+    )
+    write_db(
+        args.db,
+        prior_queries + [{"query": q, "sources": sources} for q in args.query],
+        papers,
+    )
 
     print(format_table(papers))
-    print("\n%d papers -> %s  (abstracts: %s of %d)"
-          % (len(papers), args.db, sum(1 for p in papers if p["abstract"]), len(papers)))
+    print(
+        "\n%d papers -> %s  (abstracts: %s of %d)"
+        % (len(papers), args.db, sum(1 for p in papers if p["abstract"]), len(papers))
+    )
 
 
 def format_table(papers):
-    header = "%-5s %-5s %-6s %-2s %-20s %s" % ("ID", "YEAR", "CITES", "G", "VENUE", "TITLE")
+    header = "%-5s %-5s %-6s %-2s %-20s %s" % (
+        "ID",
+        "YEAR",
+        "CITES",
+        "G",
+        "VENUE",
+        "TITLE",
+    )
     rows = [header, "-" * 110]
     for rec in papers:
-        rows.append("%-5s %-5s %-6s %-2s %-20s %s%s" % (
-            rec["id"], rec["year"] or "-", rec["citations"], rec["grade"],
-            _clip(rec["venue"] or "-", 20), _clip(rec["title"], 58),
-            "" if rec["abstract"] else "  [no-abstract]",
-        ))
+        rows.append(
+            "%-5s %-5s %-6s %-2s %-20s %s%s"
+            % (
+                rec["id"],
+                rec["year"] or "-",
+                rec["citations"],
+                rec["grade"],
+                _clip(rec["venue"] or "-", 20),
+                _clip(rec["title"], 58),
+                "" if rec["abstract"] else "  [no-abstract]",
+            )
+        )
     return "\n".join(rows)
 
 
 def _clip(text, width):
     text = " ".join((text or "").split())
-    return text if len(text) <= width else text[:width - 1] + "…"
+    return text if len(text) <= width else text[: width - 1] + "…"
 
 
 def cmd_list(args):
@@ -527,15 +637,27 @@ def cmd_list(args):
     if args.year_from:
         papers = [p for p in papers if (p["year"] or 0) >= args.year_from]
     if args.sort == "velocity":
-        papers = sorted(papers, key=lambda r: (-velocity(r, this_year), -(r["year"] or 0), r["title"]))
+        papers = sorted(
+            papers,
+            key=lambda r: (-velocity(r, this_year), -(r["year"] or 0), r["title"]),
+        )
     elif args.sort == "recent":
-        papers = sorted(papers, key=lambda r: (-(r["year"] or 0), -r["citations"], r["title"]))
+        papers = sorted(
+            papers, key=lambda r: (-(r["year"] or 0), -r["citations"], r["title"])
+        )
     total = len(papers)
     if args.top:
-        papers = papers[:args.top]
+        papers = papers[: args.top]
     print(format_table(papers))
-    print("\n%d of %d papers, sorted by %s%s" % (len(papers), total, args.sort,
-                                                 ", from %d" % args.year_from if args.year_from else ""))
+    print(
+        "\n%d of %d papers, sorted by %s%s"
+        % (
+            len(papers),
+            total,
+            args.sort,
+            ", from %d" % args.year_from if args.year_from else "",
+        )
+    )
 
 
 def cmd_related(args):
@@ -553,16 +675,28 @@ def cmd_related(args):
         try:
             work_id = openalex_id(seed)
             if not work_id:
-                failures.append("%s: no OpenAlex record (no DOI or arXiv id to look it up by)" % pid)
+                failures.append(
+                    "%s: no OpenAlex record (no DOI or arXiv id to look it up by)" % pid
+                )
                 continue
             seed["openalex"] = work_id
-            collected.extend(fetch_related(work_id, args.direction, args.limit, args.year_from,
-                                           args.query, args.sort))
+            collected.extend(
+                fetch_related(
+                    work_id,
+                    args.direction,
+                    args.limit,
+                    args.year_from,
+                    args.query,
+                    args.sort,
+                )
+            )
         except Exception as exc:
             failures.append("%s: %s" % (pid, exc))
     for line in failures:
         print("warn: " + line, file=sys.stderr)
-    print("failed seeds: " + (", ".join(f.split(":", 1)[0] for f in failures) or "none"))
+    print(
+        "failed seeds: " + (", ".join(f.split(":", 1)[0] for f in failures) or "none")
+    )
     if len(failures) == len(args.ids):
         return 2
 
@@ -576,8 +710,13 @@ def cmd_related(args):
     merged = merge_all(collected, existing)
     found = [r for r in merged if id(r) not in known]
     found_keys = {k for r in collected for k in dedup_keys(r)}
-    already = [r for r in merged if id(r) in known and not any(r is s for s in seeds)
-               and found_keys.intersection(dedup_keys(r))]
+    already = [
+        r
+        for r in merged
+        if id(r) in known
+        and not any(r is s for s in seeds)
+        and found_keys.intersection(dedup_keys(r))
+    ]
     papers = number(rank(merged))
     entry = {"related": args.ids, "direction": args.direction}
     if args.query:
@@ -586,12 +725,25 @@ def cmd_related(args):
 
     shown = sorted(found + already, key=lambda r: int(r["id"][1:]))
     print(format_table(shown))
-    print("\n%d papers %s %s: %d new, %d already in the db -> %s (%d papers)"
-          % (len(shown), args.direction, ", ".join(args.ids), len(found), len(already), args.db,
-             len(papers)))
-    print("ids were reassigned; seeds: " + ", ".join(
-        "%s is now %s" % (pid, seed.get("id", "merged into another record"))
-        for pid, seed in zip(args.ids, seeds)))
+    print(
+        "\n%d papers %s %s: %d new, %d already in the db -> %s (%d papers)"
+        % (
+            len(shown),
+            args.direction,
+            ", ".join(args.ids),
+            len(found),
+            len(already),
+            args.db,
+            len(papers),
+        )
+    )
+    print(
+        "ids were reassigned; seeds: "
+        + ", ".join(
+            "%s is now %s" % (pid, seed.get("id", "merged into another record"))
+            for pid, seed in zip(args.ids, seeds)
+        )
+    )
 
 
 def cmd_show(args):
@@ -604,8 +756,15 @@ def cmd_show(args):
         print("### %s  [%s]" % (rec["id"], rec["grade"]))
         print("title:    %s" % rec["title"])
         print("authors:  %s" % ", ".join(rec["authors"]))
-        print("venue:    %s (%s)  citations: %d  preprint: %s"
-              % (rec["venue"] or "-", rec["year"] or "-", rec["citations"], rec["is_preprint"]))
+        print(
+            "venue:    %s (%s)  citations: %d  preprint: %s"
+            % (
+                rec["venue"] or "-",
+                rec["year"] or "-",
+                rec["citations"],
+                rec["is_preprint"],
+            )
+        )
         print("url:      %s" % rec["url"])
         if rec["oa_url"]:
             print("fulltext: %s" % rec["oa_url"])
@@ -644,8 +803,10 @@ def cmd_check(args):
 
     for line in problems:
         print("FAIL " + line)
-    print("checked %d evidence units: %d FAIL, %d fulltext quotes (verify by hand)"
-          % (len(evidence), len(problems), unverifiable))
+    print(
+        "checked %d evidence units: %d FAIL, %d fulltext quotes (verify by hand)"
+        % (len(evidence), len(problems), unverifiable)
+    )
     return 1 if problems else 0
 
 
@@ -669,35 +830,70 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_search = sub.add_parser("search", help="search the academic APIs and write a paper db")
-    p_search.add_argument("query", nargs="+", help="one or more queries, run in parallel")
+    p_search = sub.add_parser(
+        "search", help="search the academic APIs and write a paper db"
+    )
+    p_search.add_argument(
+        "query", nargs="+", help="one or more queries, run in parallel"
+    )
     p_search.add_argument("--db", default="papers.json")
-    p_search.add_argument("--source", help="comma separated: " + ",".join(SOURCES)
-                          + " (default: " + ",".join(DEFAULT_SOURCES) + ")")
-    p_search.add_argument("--limit", type=int, default=20, help="results per query per source")
+    p_search.add_argument(
+        "--source",
+        help="comma separated: "
+        + ",".join(SOURCES)
+        + " (default: "
+        + ",".join(DEFAULT_SOURCES)
+        + ")",
+    )
+    p_search.add_argument(
+        "--limit", type=int, default=20, help="results per query per source"
+    )
     p_search.add_argument("--year-from", type=int, default=0)
     p_search.add_argument("--min-citations", type=int, default=0)
-    p_search.add_argument("--merge", action="store_true",
-                          help="fold into an existing db (snowballing); ids are reassigned")
+    p_search.add_argument(
+        "--merge",
+        action="store_true",
+        help="fold into an existing db (snowballing); ids are reassigned",
+    )
     p_search.set_defaults(func=cmd_search)
 
-    p_list = sub.add_parser("list", help="print the db in another order; ids stay as they are")
+    p_list = sub.add_parser(
+        "list", help="print the db in another order; ids stay as they are"
+    )
     p_list.add_argument("--db", default="papers.json")
-    p_list.add_argument("--sort", choices=("citations", "velocity", "recent"), default="velocity",
-                        help="velocity = citations per year since publication (default)")
+    p_list.add_argument(
+        "--sort",
+        choices=("citations", "velocity", "recent"),
+        default="velocity",
+        help="velocity = citations per year since publication (default)",
+    )
     p_list.add_argument("--year-from", type=int, default=0)
-    p_list.add_argument("--top", type=int, default=0, help="print the first N rows only")
+    p_list.add_argument(
+        "--top", type=int, default=0, help="print the first N rows only"
+    )
     p_list.set_defaults(func=cmd_list)
 
-    p_rel = sub.add_parser("related", help="follow the OpenAlex citation graph from db papers")
+    p_rel = sub.add_parser(
+        "related", help="follow the OpenAlex citation graph from db papers"
+    )
     p_rel.add_argument("ids", nargs="+", help="seed papers, by db id")
     p_rel.add_argument("--db", default="papers.json")
-    p_rel.add_argument("--direction", choices=tuple(RELATED_FILTERS), default="citing",
-                       help="citing = papers that cite the seed (default), references = papers "
-                            "it cites, similar = OpenAlex related works")
-    p_rel.add_argument("--query", help="keep only the related papers that match this search")
-    p_rel.add_argument("--sort", choices=("cited", "recent"), default="cited",
-                       help="order of the related papers when no --query is given")
+    p_rel.add_argument(
+        "--direction",
+        choices=tuple(RELATED_FILTERS),
+        default="citing",
+        help="citing = papers that cite the seed (default), references = papers "
+        "it cites, similar = OpenAlex related works",
+    )
+    p_rel.add_argument(
+        "--query", help="keep only the related papers that match this search"
+    )
+    p_rel.add_argument(
+        "--sort",
+        choices=("cited", "recent"),
+        default="cited",
+        help="order of the related papers when no --query is given",
+    )
     p_rel.add_argument("--limit", type=int, default=20, help="results per seed")
     p_rel.add_argument("--year-from", type=int, default=0)
     p_rel.set_defaults(func=cmd_related)
@@ -707,7 +903,9 @@ def main(argv=None):
     p_show.add_argument("--db", default="papers.json")
     p_show.set_defaults(func=cmd_show)
 
-    p_check = sub.add_parser("check", help="verify evidence quotes against the paper db")
+    p_check = sub.add_parser(
+        "check", help="verify evidence quotes against the paper db"
+    )
     p_check.add_argument("--db", default="papers.json")
     p_check.add_argument("--evidence", required=True)
     p_check.set_defaults(func=cmd_check)

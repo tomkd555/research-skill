@@ -32,11 +32,16 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import check as ck  # noqa: E402
 import report_check as rc  # noqa: E402
 import select_claims as sc  # noqa: E402
+from collector_item import study_line  # noqa: E402
 
-SECTIONS = ("## Answer", "## Findings", "## Beyond the question", "## Disagreements and limits")
+SECTIONS = (
+    "## Answer",
+    "## Findings",
+    "## Beyond the question",
+    "## Disagreements and limits",
+)
 LABELS = ("ok", "drift", "uncited_fact", "own", "own_cited")
 PRIORITY = ("drift", "uncited_fact", "own_cited")
 FIX = ("uncited_fact", "own_cited")
@@ -49,31 +54,48 @@ def evidence_of(run_dir, sentence, evidence):
         e = evidence.get(i)
         if e is None:
             continue
-        out.append({"id": i, "claim": e.get("claim", ""), "quote": e["quote"],
-                    "context": sc.evidence_context(run_dir, e)})
-        if ck.study_line(e):
-            out[-1]["study"] = ck.study_line(e)[len("Study: "):]
+        out.append(
+            {
+                "id": i,
+                "claim": e.get("claim", ""),
+                "quote": e["quote"],
+                "context": sc.evidence_context(run_dir, e),
+            }
+        )
+        if study_line(e):
+            out[-1]["study"] = study_line(e)[len("Study: ") :]
     return out
 
 
 def write(run_dir):
     with open(os.path.join(run_dir, "report.md"), encoding="utf-8") as f:
         report = f.read()
-    evidence = {e["id"]: e for e in rc.read_jsonl(os.path.join(run_dir, "evidence.jsonl"))}
+    evidence = {
+        e["id"]: e for e in rc.read_jsonl(os.path.join(run_dir, "evidence.jsonl"))
+    }
     picked = [(sec, s) for sec, s in rc.report_sentences(report) if sec in SECTIONS]
-    rows = [{"sid": f"S{n}", "section": sec[3:], "sentence": s,
-             "evidence": evidence_of(run_dir, s, evidence)} for n, (sec, s) in enumerate(picked, 1)]
+    rows = [
+        {
+            "sid": f"S{n}",
+            "section": sec[3:],
+            "sentence": s,
+            "evidence": evidence_of(run_dir, s, evidence),
+        }
+        for n, (sec, s) in enumerate(picked, 1)
+    ]
     screen_dir = os.path.join(run_dir, "screen")
     os.makedirs(screen_dir, exist_ok=True)
     # a rerun must not leave the batches, labels or result of an earlier report behind
-    for old in glob.glob(os.path.join(screen_dir, "*.json")) + [os.path.join(run_dir, "screen.json")]:
+    for old in glob.glob(os.path.join(screen_dir, "*.json")) + [
+        os.path.join(run_dir, "screen.json")
+    ]:
         if os.path.exists(old):
             os.remove(old)
     paths = []
     for k in range(0, len(rows), BATCH_SIZE):
         path = os.path.join(screen_dir, f"batch_{k // BATCH_SIZE + 1}.json")
         with open(path, "w", encoding="utf-8") as f:
-            json.dump(rows[k:k + BATCH_SIZE], f, ensure_ascii=False, indent=2)
+            json.dump(rows[k : k + BATCH_SIZE], f, ensure_ascii=False, indent=2)
         paths.append(path)
     print("\n".join(paths))
     print(f"{len(rows)} sentences in {len(paths)} batches")
@@ -119,14 +141,34 @@ def apply(run_dir):
         return 1
 
     counts = collections.Counter(seen[sid]["label"] for sid in by_sid)
-    priority = [by_sid[sid]["sentence"] for sid in by_sid if seen[sid]["label"] in PRIORITY]
-    fix = [{"sid": sid, "label": seen[sid]["label"], "sentence": by_sid[sid]["sentence"],
-            "reason": seen[sid].get("reason", "")} for sid in by_sid if seen[sid]["label"] in FIX]
+    priority = [
+        by_sid[sid]["sentence"] for sid in by_sid if seen[sid]["label"] in PRIORITY
+    ]
+    fix = [
+        {
+            "sid": sid,
+            "label": seen[sid]["label"],
+            "sentence": by_sid[sid]["sentence"],
+            "reason": seen[sid].get("reason", ""),
+        }
+        for sid in by_sid
+        if seen[sid]["label"] in FIX
+    ]
     with open(os.path.join(run_dir, "screen.json"), "w", encoding="utf-8") as f:
-        json.dump({"counts": {k: counts[k] for k in LABELS}, "priority": priority, "fix": fix},
-                  f, ensure_ascii=False, indent=2)
-    print(f"screened {len(by_sid)} sentences: {counts['drift']} drift, {counts['uncited_fact']} "
-          f"uncited facts, {counts['own_cited']} readings under a source marker")
+        json.dump(
+            {
+                "counts": {k: counts[k] for k in LABELS},
+                "priority": priority,
+                "fix": fix,
+            },
+            f,
+            ensure_ascii=False,
+            indent=2,
+        )
+    print(
+        f"screened {len(by_sid)} sentences: {counts['drift']} drift, {counts['uncited_fact']} "
+        f"uncited facts, {counts['own_cited']} readings under a source marker"
+    )
     for x in fix:
         print(f"{x['sid']} {x['label']}: {x['reason']} | {x['sentence']}")
     return 0
@@ -134,11 +176,17 @@ def apply(run_dir):
 
 def main():
     rc._configure_stdout()
-    ap = argparse.ArgumentParser(description="Compare every report sentence with its cited quotes.")
+    ap = argparse.ArgumentParser(
+        description="Compare every report sentence with its cited quotes."
+    )
     ap.add_argument("--run-dir", required=True)
     mode = ap.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--write", action="store_true", help="write screen/batch_{k}.json")
-    mode.add_argument("--apply", action="store_true", help="merge the labels into screen.json")
+    mode.add_argument(
+        "--write", action="store_true", help="write screen/batch_{k}.json"
+    )
+    mode.add_argument(
+        "--apply", action="store_true", help="merge the labels into screen.json"
+    )
     args = ap.parse_args()
     try:
         return write(args.run_dir) if args.write else apply(args.run_dir)

@@ -61,9 +61,72 @@ def load_all(pattern):
     return rows, bad
 
 
+def check_verdicts(claims, batch_of, given, bad):
+    """Compare the given verdicts with the claims. Returns (errors, verdict by cid)."""
+    by_cid = {c["cid"]: c for c in claims}
+    errors, seen = (
+        bad
+        + [
+            f"{cid}: appears in more than one batch"
+            for cid, n in collections.Counter(c["cid"] for c in claims).items()
+            if n > 1
+        ],
+        {},
+    )
+    for v in given:
+        cid = v.get("cid")
+        if cid not in by_cid:
+            errors.append(f"verdict for unknown cid {cid!r}")
+        elif cid in seen:
+            errors.append(f"{cid}: more than one verdict")
+        elif v.get("verdict") not in VERDICTS:
+            errors.append(f"{cid}: unknown verdict value {v.get('verdict')!r}")
+        else:
+            seen[cid] = v
+    errors += [
+        f"{cid}: no verdict (claim in {batch_of[cid]})"
+        for cid in by_cid
+        if cid not in seen and not any(v.get("cid") == cid for v in given)
+    ]
+    return errors, seen
+
+
+def build_verdicts(claims, seen):
+    """The verdicts.json "verdicts" list, and the "patch" list for those not supported."""
+    verdicts, patch = [], []
+    for c in claims:
+        v = seen[c["cid"]]
+        verdicts.append(
+            {
+                "cid": c["cid"],
+                "sentence": c["sentence"],
+                "evidence_ids": [e["id"] for e in c["evidence"]],
+                "verdict": v["verdict"],
+                "reason": v.get("reason", ""),
+                "found": v.get("found", ""),
+                "source": v.get("source", ""),
+            }
+        )
+        if v["verdict"] != "supported":
+            patch.append(
+                {
+                    "cid": c["cid"],
+                    "sentence": c["sentence"],
+                    "verdict": v["verdict"],
+                    "action": ACTIONS[v["verdict"]],
+                    "reason": v.get("reason", ""),
+                    "found": v.get("found", ""),
+                    "source": v.get("source", ""),
+                }
+            )
+    return verdicts, patch
+
+
 def main():
     _configure_stdout()
-    ap = argparse.ArgumentParser(description="Merge verifier verdicts into verdicts.json.")
+    ap = argparse.ArgumentParser(
+        description="Merge verifier verdicts into verdicts.json."
+    )
     ap.add_argument("--run-dir", required=True)
     args = ap.parse_args()
     claims_dir = os.path.join(args.run_dir, "claims")
@@ -77,44 +140,27 @@ def main():
     claims = [c for _, c in claim_rows]
     batch_of = {c["cid"]: name for name, c in claim_rows}
     given = [v for _, v in given_rows]
-    by_cid = {c["cid"]: c for c in claims}
-    errors, seen = claim_bad + given_bad + [
-        f"{cid}: appears in more than one batch" for cid, n in
-        collections.Counter(c["cid"] for c in claims).items() if n > 1], {}
-    for v in given:
-        cid = v.get("cid")
-        if cid not in by_cid:
-            errors.append(f"verdict for unknown cid {cid!r}")
-        elif cid in seen:
-            errors.append(f"{cid}: more than one verdict")
-        elif v.get("verdict") not in VERDICTS:
-            errors.append(f"{cid}: unknown verdict value {v.get('verdict')!r}")
-        else:
-            seen[cid] = v
-    errors += [f"{cid}: no verdict (claim in {batch_of[cid]})" for cid in by_cid if cid not in seen
-               and not any(v.get("cid") == cid for v in given)]
+    errors, seen = check_verdicts(claims, batch_of, given, claim_bad + given_bad)
     if errors:
         print("\n".join(errors))
         return 1
 
-    verdicts, patch = [], []
-    for c in claims:
-        v = seen[c["cid"]]
-        verdicts.append({"cid": c["cid"], "sentence": c["sentence"],
-                         "evidence_ids": [e["id"] for e in c["evidence"]],
-                         "verdict": v["verdict"], "reason": v.get("reason", ""),
-                         "found": v.get("found", ""), "source": v.get("source", "")})
-        if v["verdict"] != "supported":
-            patch.append({"cid": c["cid"], "sentence": c["sentence"], "verdict": v["verdict"],
-                          "action": ACTIONS[v["verdict"]], "reason": v.get("reason", ""),
-                          "found": v.get("found", ""), "source": v.get("source", "")})
+    verdicts, patch = build_verdicts(claims, seen)
     try:
-        with open(os.path.join(args.run_dir, "verdicts.json"), "w", encoding="utf-8") as f:
-            json.dump({"verdicts": verdicts, "patch": patch}, f, ensure_ascii=False, indent=2)
+        with open(
+            os.path.join(args.run_dir, "verdicts.json"), "w", encoding="utf-8"
+        ) as f:
+            json.dump(
+                {"verdicts": verdicts, "patch": patch}, f, ensure_ascii=False, indent=2
+            )
     except OSError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    print(", ".join(f"{n} {sum(1 for v in verdicts if v['verdict'] == n)}" for n in VERDICTS))
+    print(
+        ", ".join(
+            f"{n} {sum(1 for v in verdicts if v['verdict'] == n)}" for n in VERDICTS
+        )
+    )
     for p in patch:
         print(f"{p['cid']} {p['verdict']}: {p['action']}")
         print(f"  sentence: {p['sentence']}")

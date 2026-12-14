@@ -57,56 +57,17 @@ sys.path.insert(
 )
 
 import citation_verifier as cv  # noqa: E402
-import paper_search as ps  # noqa: E402
 import triage_sources as ts  # noqa: E402
-
-REQUIRED = [
-    "sq",
-    "claim",
-    "quote",
-    "url",
-    "title",
-    "publisher",
-    "date",
-    "grade",
-    "cluster",
-    "stance",
-    "kind",
-]
-ENUMS = {
-    "grade": ("A", "B", "C"),
-    "stance": ("supports", "opposes", "context"),
-    "kind": ("fact", "figure", "estimate"),
-}
-# how a study produced its result, and what the quoted passage is within the study
-STUDY_ENUMS = {
-    "design": (
-        "synthesis",
-        "experiment",
-        "observational",
-        "benchmark",
-        "simulation",
-        "case",
-        "theory",
-        "argument",
-    ),
-    "role": ("result", "background", "method", "limitation", "interpretation"),
-}
-BASIS_MIN = 20
-DATE_RE = re.compile(r"^(\d{4}(-\d{2}(-\d{2})?)?|unknown)$")
-FILE_RE = re.compile(r"^SQ(\d+)_(web|academic)\.jsonl$")
-CONTEXT = 400
-MAX_LINES = 40
-# the only differences a verbatim quote may carry: typographic quotes, dashes, soft hyphens,
-# zero-width characters and whitespace
-FOLD = str.maketrans(
-    {
-        **dict.fromkeys("\u201c\u201d\u201e\u201f\u2033", '"'),
-        **dict.fromkeys("\u2018\u2019\u201a\u201b\u2032", "'"),
-        **dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"),
-        **dict.fromkeys("\u00ad\u200b\u200c\u200d\ufeff", None),
-    }
+from collector_digest import write_digest  # noqa: E402
+from collector_lint import (  # noqa: E402
+    FILE_RE,
+    file_sq_error,
+    lint_item,
+    read_jsonl,
+    run_lint,
 )
+
+MAX_LINES = 40
 
 
 def _configure_stdout():
@@ -117,209 +78,12 @@ def _configure_stdout():
         pass
 
 
-def read_jsonl(path):
-    """Return [(line_number, item or None, error or None)] for the non-blank lines."""
-    rows = []
-    with open(path, encoding="utf-8") as f:
-        for k, line in enumerate(f, 1):
-            if not line.strip():
-                continue
-            try:
-                item = json.loads(line)
-            except json.JSONDecodeError as exc:
-                rows.append((k, None, f"invalid JSON ({exc.msg})"))
-                continue
-            if not isinstance(item, dict):
-                rows.append(
-                    (k, None, "the line holds a value other than a JSON object")
-                )
-                continue
-            rows.append((k, item, None))
-    return rows
-
-
 def load_json(path, default):
     try:
         with open(path, encoding="utf-8") as f:
             return json.load(f)
     except (OSError, json.JSONDecodeError):
         return default
-
-
-def page_text(run_dir, url):
-    """Cached page text for a URL, or None when the page was never fetched.
-
-    The file name derives from the URL, so a lost index.json entry (parallel collectors
-    rewrite the index without a lock) does not hide a cached page.
-    """
-    try:
-        with open(
-            os.path.join(run_dir, "pages", cv.cache_name(url)), encoding="utf-8"
-        ) as f:
-            return cv.strip_cache_header(f.read())
-    except OSError:
-        return None
-
-
-def paper_record(run_dir, item, dbs):
-    """Return (db record, None) for a paper item, or (None, reason)."""
-    sq = str(item.get("sq", ""))
-    name = f"collect/papers_{sq}.json"
-    if sq not in dbs:
-        try:
-            dbs[sq] = {
-                p["id"]: p
-                for p in ps._load_db(os.path.join(run_dir, name)).get("papers", [])
-            }
-        except SystemExit:  # _load_db exits on a missing or unreadable db
-            path = os.path.join(run_dir, name)
-            dbs[sq] = f"malformed papers db {name}" if os.path.exists(path) else {}
-        except (ValueError, AttributeError, TypeError, KeyError) as exc:
-            dbs[sq] = f"malformed papers db {name}: {exc}"
-    if isinstance(dbs[sq], str):
-        return None, dbs[sq]
-    rec = dbs[sq].get(item["paper"])
-    if rec is None:
-        return None, f"paper {item['paper']} is not in {name}"
-    return rec, None
-
-
-def same_id(a, b):
-    return not a or not b or str(a).strip().lower() == str(b).strip().lower()
-
-
-def squeeze(text):
-    """The text a verbatim quote is compared on: NFKC, FOLD applied, whitespace removed."""
-    return re.sub(r"\s+", "", cv.normalize_text(text).translate(FOLD))
-
-
-def numbers_present(quote, body):
-    """Every digit run of the quote must stand alone somewhere in the body (both normalised)."""
-    nq, nb = cv.normalize_text(quote), cv.normalize_text(body)
-    return all(
-        re.search(r"(?<!\d)" + re.escape(n) + r"(?!\d)", nb)
-        for n in re.findall(r"\d+", nq)
-    )
-
-
-def file_sq_error(path, item):
-    """Reason when the item's sq differs from the SQ in its collector file name, else None."""
-    m = FILE_RE.match(os.path.basename(path))
-    if m and item.get("sq") != f"SQ{m.group(1)}":
-        return f"sq {item.get('sq')!r} differs from the file name's SQ{m.group(1)}"
-    return None
-
-
-def is_study(item):
-    """Original research: the item names a db paper, a DOI or an arXiv id."""
-    return bool(item.get("paper") or item.get("doi") or item.get("arxiv_id"))
-
-
-def has_reading(item):
-    return (
-        all(item.get(k) in allowed for k, allowed in STUDY_ENUMS.items())
-        and isinstance(item.get("basis"), str)
-        and len(item["basis"].strip()) >= BASIS_MIN
-    )
-
-
-def study_error(item):
-    """Reason when a study item lacks its reading (design, basis, role), else None."""
-    if not is_study(item):
-        return None
-    for key, allowed in STUDY_ENUMS.items():
-        if item.get(key) not in allowed:
-            return f"a study item (paper, doi or arxiv_id set) needs {key}: one of {', '.join(allowed)}"
-    if not has_reading(item):
-        return (
-            "a study item needs basis: who or what was studied and how many, where and when, "
-            "what was measured and against what"
-        )
-    return None
-
-
-def bare_ids(item):
-    """Strip the URL and scheme prefixes from doi and arxiv_id: the paper db and the resolvers
-    take the bare id."""
-    if isinstance(item.get("doi"), str):
-        item["doi"] = re.sub(
-            r"^(https?://(dx\.)?doi\.org/|doi:)\s*", "", item["doi"].strip(), flags=re.I
-        )
-    if isinstance(item.get("arxiv_id"), str):
-        item["arxiv_id"] = re.sub(
-            r"^(https?://arxiv\.org/abs/|arxiv:)\s*",
-            "",
-            item["arxiv_id"].strip(),
-            flags=re.I,
-        )
-
-
-def lint_item(run_dir, item, dbs):
-    """Return (reason or None, quote_match). The shape, the page and the quote, no network.
-
-    The item's doi and arxiv_id are brought to their bare form first.
-    """
-    bare_ids(item)
-    for key in REQUIRED:
-        if item.get(key) in (None, ""):
-            return f"missing required field {key}", None
-    for key in ("sq", "claim", "quote", "url", "title", "publisher", "cluster"):
-        if not isinstance(item[key], str):
-            return f"field {key} must be a string", None
-    for key, allowed in ENUMS.items():
-        if item[key] not in allowed:
-            return f"unknown {key} value {item[key]!r}", None
-    if not isinstance(item["date"], str) or not DATE_RE.match(item["date"]):
-        return f"bad date {item['date']!r}", None
-    if item.get("paper"):
-        rec, err = paper_record(run_dir, item, dbs)
-        if err:
-            return err, None
-        if not (
-            same_id(item.get("doi"), rec.get("doi"))
-            and same_id(item.get("arxiv_id"), rec.get("arxiv_id"))
-        ):
-            return "paper id points to a different record", None
-        abstract = rec.get("abstract") or ""
-        if ps.norm_text(item["quote"]) not in ps.norm_text(abstract):
-            return f"quote not found in the abstract of {item['paper']}", "not_found"
-        if not numbers_present(item["quote"], abstract):
-            return "a number in the quote is absent from the page", "not_found"
-        return None, "found"
-    text = page_text(run_dir, item["url"])
-    if text is None:
-        return f"no cached page for {item['url']} in pages/", None
-    if squeeze(item["quote"]) not in squeeze(text):
-        if not numbers_present(item["quote"], text):
-            return "a number in the quote is absent from the page", "not_found"
-        match, detail = cv.check_quote_match(item["quote"], text)
-        if match != "found":
-            return f"quote not found in the cached page ({detail})", match
-        return (
-            f"quote not verbatim in the cached page ({detail}); copy it again from the page",
-            "not_found",
-        )
-    return None, "found"
-
-
-def run_lint(run_dir, path):
-    dbs = {}
-    failures = count = 0
-    name = os.path.basename(path)
-    bad_name = not FILE_RE.match(name)
-    if bad_name:  # the merge skips such a file, so its items would be lost
-        print(f"file {name}: the name is outside SQn_web.jsonl / SQn_academic.jsonl")
-    for k, item, err in read_jsonl(path):
-        count += 1
-        if err is None:
-            err, _ = lint_item(run_dir, item, dbs)
-        if err is None:
-            err = file_sq_error(path, item) or study_error(item)
-        if err:
-            failures += 1
-            print(f"line {k}: {err}")
-    print(f"{count} items, {failures} failing", file=sys.stderr)
-    return 1 if failures or bad_name else 0
 
 
 def collector_files(run_dir, only):
@@ -332,58 +96,6 @@ def collector_files(run_dir, only):
         elif only is None or f"SQ{m.group(1)}" == only:
             found.append((int(m.group(1)), m.group(2) != "web", path))
     return [p for _, _, p in sorted(found)], sorted(bad)
-
-
-def context_of(text, quote):
-    """The quote with up to CONTEXT characters of the cached page around it."""
-    body = cv.normalize_text(text)
-    nq = cv.normalize_text(quote)
-    i = body.find(nq)
-    if i < 0:
-        return nq
-    return body[max(0, i - CONTEXT) : i + len(nq) + CONTEXT]
-
-
-def study_line(item):
-    """The digest line that tells the writer what kind of study an item quotes, or None."""
-    if not is_study(item):
-        return None
-    if has_reading(item):
-        return f"Study: {item['design']}; {item['basis'].strip()}; quoted passage: {item['role']}"
-    return "Study: design, basis and role not recorded; read the abstract before wording a sentence on it"
-
-
-def write_digest(run_dir, sq, items):
-    lines, dbs, abstract_at = [], {}, {}
-    for it in items:
-        if it["check"]["status"] == "fail":
-            continue
-        text = None if it.get("paper") else page_text(run_dir, it["url"])
-        lines += [
-            f"### {it['id']} ({it['grade']}, {it['stance']}, {it['kind']}) "
-            f"{it['check']['status']}, cluster {it['cluster']}",
-            "",
-            it["claim"],
-            "",
-            f"{it['publisher']}, {it['date']}, {it['url']}",
-            "",
-        ]
-        if study_line(it):
-            lines += [study_line(it), ""]
-        lines += ["> " + (context_of(text, it["quote"]) if text else it["quote"]), ""]
-        if it.get(
-            "paper"
-        ):  # the writer reads the quote inside its abstract, once per paper
-            rec, _ = paper_record(run_dir, it, dbs)
-            abstract = " ".join(((rec or {}).get("abstract") or "").split())
-            if abstract and it["paper"] in abstract_at:
-                lines += [f"Abstract: under {abstract_at[it['paper']]}", ""]
-            elif abstract:
-                abstract_at[it["paper"]] = it["id"]
-                lines += ["Abstract: " + abstract, ""]
-    os.makedirs(os.path.join(run_dir, "digests"), exist_ok=True)
-    with open(os.path.join(run_dir, "digests", f"{sq}.md"), "w", encoding="utf-8") as f:
-        f.write("\n".join(lines))
 
 
 def item_cluster(item):
@@ -525,20 +237,8 @@ def append(run_dir, path, offline):
     )
 
 
-def merge(run_dir, only, offline):
-    files, bad_files = collector_files(run_dir, only)
-    if not files:
-        print("error: no collect/SQ*_*.jsonl files to merge", file=sys.stderr)
-        return 2
-    dbs = {}
-    ev_path = os.path.join(run_dir, "evidence.jsonl")
-    old = (
-        [it for _, it, _ in read_jsonl(ev_path) if it]
-        if only and os.path.exists(ev_path)
-        else []
-    )
-    next_id = max([int(it["id"][1:]) for it in old] + [0]) + 1
-
+def collect_items(files, next_id):
+    """Read the collector files into items with fresh ids. Returns (items, shape failures)."""
     items, shape_fail = [], []
     for path in files:
         for k, item, err in read_jsonl(path):
@@ -552,16 +252,11 @@ def merge(run_dir, only, offline):
             item["id"] = f"E{next_id}"
             next_id += 1
             items.append(item)
-    check_items(run_dir, items, offline, dbs)
-    for it in items:
-        if isinstance(it.get("url"), str):
-            it["cluster"] = item_cluster(it)
+    return items, shape_fail
 
-    ordered = [it for it in old if it.get("sq") != only] + items
-    with open(ev_path, "w", encoding="utf-8") as f:
-        for it in ordered:
-            f.write(json.dumps(it, ensure_ascii=False) + "\n")
 
+def sub_question_ids(run_dir):
+    """The SQ ids of the collector files and of the brief, in numeric order."""
     nums = {
         m.group(1)
         for m in (
@@ -573,9 +268,11 @@ def merge(run_dir, only, offline):
     with contextlib.suppress(OSError):
         with open(os.path.join(run_dir, "brief.md"), encoding="utf-8") as f:
             nums |= set(re.findall(r"^\s*-\s*SQ(\d+):", f.read(), re.M))
-    sqs = [f"SQ{n}" for n in sorted(nums, key=int)]
-    for sq in sqs if only is None else [only]:
-        write_digest(run_dir, sq, [it for it in ordered if it.get("sq") == sq])
+    return [f"SQ{n}" for n in sorted(nums, key=int)]
+
+
+def failed_entries(run_dir, ordered, shape_fail, bad_files, only):
+    """The gaps.json "failed" list: failed items, shape failures and misnamed files."""
     failed = [
         {"id": it["id"], "reason": it["check"]["detail"]}
         for it in ordered
@@ -599,18 +296,11 @@ def merge(run_dir, only, offline):
             and not f_["id"].startswith(only + "_")
             and f_["id"] not in listed
         ]
-    empty = [
-        sq
-        for sq in sqs
-        if not any(
-            it.get("sq") == sq and it["check"]["status"] != "fail" for it in ordered
-        )
-    ]
-    with open(os.path.join(run_dir, "gaps.json"), "w", encoding="utf-8") as f:
-        json.dump(
-            {"empty_sq": empty, "failed": failed}, f, ensure_ascii=False, indent=2
-        )
+    return failed
 
+
+def summary_lines(sqs, ordered, failed):
+    """The stdout summary of the merge: one line per sub-question, then the failures."""
     summary = []
     for sq in sqs:
         its = [it for it in ordered if it.get("sq") == sq]
@@ -627,6 +317,51 @@ def merge(run_dir, only, offline):
     summary += [f"fail {f_['id']}: {f_['reason'][:160]}" for f_ in failed[:room]]
     if len(failed) > room:
         summary.append(f"... and {len(failed) - room} more failures (see gaps.json)")
+    return summary
+
+
+def merge(run_dir, only, offline):
+    files, bad_files = collector_files(run_dir, only)
+    if not files:
+        print("error: no collect/SQ*_*.jsonl files to merge", file=sys.stderr)
+        return 2
+    dbs = {}
+    ev_path = os.path.join(run_dir, "evidence.jsonl")
+    old = (
+        [it for _, it, _ in read_jsonl(ev_path) if it]
+        if only and os.path.exists(ev_path)
+        else []
+    )
+    next_id = max([int(it["id"][1:]) for it in old] + [0]) + 1
+
+    items, shape_fail = collect_items(files, next_id)
+    check_items(run_dir, items, offline, dbs)
+    for it in items:
+        if isinstance(it.get("url"), str):
+            it["cluster"] = item_cluster(it)
+
+    ordered = [it for it in old if it.get("sq") != only] + items
+    with open(ev_path, "w", encoding="utf-8") as f:
+        for it in ordered:
+            f.write(json.dumps(it, ensure_ascii=False) + "\n")
+
+    sqs = sub_question_ids(run_dir)
+    for sq in sqs if only is None else [only]:
+        write_digest(run_dir, sq, [it for it in ordered if it.get("sq") == sq])
+    failed = failed_entries(run_dir, ordered, shape_fail, bad_files, only)
+    empty = [
+        sq
+        for sq in sqs
+        if not any(
+            it.get("sq") == sq and it["check"]["status"] != "fail" for it in ordered
+        )
+    ]
+    with open(os.path.join(run_dir, "gaps.json"), "w", encoding="utf-8") as f:
+        json.dump(
+            {"empty_sq": empty, "failed": failed}, f, ensure_ascii=False, indent=2
+        )
+
+    summary = summary_lines(sqs, ordered, failed)
     print("\n".join(summary[:MAX_LINES]))
     return 0
 

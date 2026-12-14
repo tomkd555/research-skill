@@ -32,9 +32,9 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import check as ck  # noqa: E402
 import report_check as rc  # noqa: E402
 import select_claims as sc  # noqa: E402
+from collector_item import study_line  # noqa: E402
 
 SECTIONS = (
     "## Answer",
@@ -62,8 +62,8 @@ def evidence_of(run_dir, sentence, evidence):
                 "context": sc.evidence_context(run_dir, e),
             }
         )
-        if ck.study_line(e):
-            out[-1]["study"] = ck.study_line(e)[len("Study: ") :]
+        if study_line(e):
+            out[-1]["study"] = study_line(e)[len("Study: ") :]
     return out
 
 

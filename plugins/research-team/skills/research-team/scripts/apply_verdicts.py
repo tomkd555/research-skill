@@ -61,28 +61,11 @@ def load_all(pattern):
     return rows, bad
 
 
-def main():
-    _configure_stdout()
-    ap = argparse.ArgumentParser(
-        description="Merge verifier verdicts into verdicts.json."
-    )
-    ap.add_argument("--run-dir", required=True)
-    args = ap.parse_args()
-    claims_dir = os.path.join(args.run_dir, "claims")
-    try:
-        claim_rows, claim_bad = load_all(os.path.join(claims_dir, "batch_*.json"))
-        given_rows, given_bad = load_all(os.path.join(claims_dir, "verdicts_*.json"))
-    except (OSError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
-
-    claims = [c for _, c in claim_rows]
-    batch_of = {c["cid"]: name for name, c in claim_rows}
-    given = [v for _, v in given_rows]
+def check_verdicts(claims, batch_of, given, bad):
+    """Compare the given verdicts with the claims. Returns (errors, verdict by cid)."""
     by_cid = {c["cid"]: c for c in claims}
     errors, seen = (
-        claim_bad
-        + given_bad
+        bad
         + [
             f"{cid}: appears in more than one batch"
             for cid, n in collections.Counter(c["cid"] for c in claims).items()
@@ -105,10 +88,11 @@ def main():
         for cid in by_cid
         if cid not in seen and not any(v.get("cid") == cid for v in given)
     ]
-    if errors:
-        print("\n".join(errors))
-        return 1
+    return errors, seen
 
+
+def build_verdicts(claims, seen):
+    """The verdicts.json "verdicts" list, and the "patch" list for those not supported."""
     verdicts, patch = [], []
     for c in claims:
         v = seen[c["cid"]]
@@ -135,6 +119,33 @@ def main():
                     "source": v.get("source", ""),
                 }
             )
+    return verdicts, patch
+
+
+def main():
+    _configure_stdout()
+    ap = argparse.ArgumentParser(
+        description="Merge verifier verdicts into verdicts.json."
+    )
+    ap.add_argument("--run-dir", required=True)
+    args = ap.parse_args()
+    claims_dir = os.path.join(args.run_dir, "claims")
+    try:
+        claim_rows, claim_bad = load_all(os.path.join(claims_dir, "batch_*.json"))
+        given_rows, given_bad = load_all(os.path.join(claims_dir, "verdicts_*.json"))
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    claims = [c for _, c in claim_rows]
+    batch_of = {c["cid"]: name for name, c in claim_rows}
+    given = [v for _, v in given_rows]
+    errors, seen = check_verdicts(claims, batch_of, given, claim_bad + given_bad)
+    if errors:
+        print("\n".join(errors))
+        return 1
+
+    verdicts, patch = build_verdicts(claims, seen)
     try:
         with open(
             os.path.join(args.run_dir, "verdicts.json"), "w", encoding="utf-8"

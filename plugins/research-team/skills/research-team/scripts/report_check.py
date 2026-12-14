@@ -46,9 +46,35 @@ BRACKET_RE = re.compile(r"\[\s*[Ee]\d[^\]]*\]")
 ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 ORDERED_RE = re.compile(r"^\s*(\d+)[.)]\s+")
 NUMBER_RE = re.compile(r"[0-9][0-9,.]*")
-ABBREVIATIONS = {"vs", "e.g", "i.e", "etc", "approx", "cf", "al", "inc", "ltd", "co", "no", "fig",
-                 "dr", "mr", "ms", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept",
-                 "oct", "nov", "dec"}
+ABBREVIATIONS = {
+    "vs",
+    "e.g",
+    "i.e",
+    "etc",
+    "approx",
+    "cf",
+    "al",
+    "inc",
+    "ltd",
+    "co",
+    "no",
+    "fig",
+    "dr",
+    "mr",
+    "ms",
+    "jan",
+    "feb",
+    "mar",
+    "apr",
+    "jun",
+    "jul",
+    "aug",
+    "sep",
+    "sept",
+    "oct",
+    "nov",
+    "dec",
+}
 INITIALS_RE = re.compile(r"^(?:[A-Za-z]\.)*[A-Z]$")  # U.S, J
 
 
@@ -67,7 +93,7 @@ def is_abbreviation(text, i):
     m = re.search(r"([A-Za-z][A-Za-z.]*)$", text[:i])
     word = m.group(1) if m else ""
     if word.lower() == "no":  # "No. 5" is a number sign; "said no." ends the sentence
-        return bool(re.match(r"\s*\d", text[i + 1:]))
+        return bool(re.match(r"\s*\d", text[i + 1 :]))
     if word.lower() == "ms" and re.search(r"\d\s*ms$", text[:i]):  # "200 ms." is a unit
         return False
     return word.lower() in ABBREVIATIONS or bool(INITIALS_RE.match(word))
@@ -115,8 +141,12 @@ def report_sentences(text):
         return 0 <= k < len(lines) and lines[k].lstrip().startswith("|")
 
     def is_header(k):  # the first row of a table, when a separator row follows it
-        return is_row(k) and not is_row(k - 1) and k + 1 < len(lines) \
+        return (
+            is_row(k)
+            and not is_row(k - 1)
+            and k + 1 < len(lines)
             and bool(TABLE_SEP_RE.match(lines[k + 1]))
+        )
 
     for k, line in enumerate(lines):
         ordered = ORDERED_RE.match(line)
@@ -138,7 +168,9 @@ def report_sentences(text):
                 yield from flush()
         # as in Markdown, a number other than 1 starts no list inside a paragraph, so a wrapped
         # line that begins "2025. " stays in its sentence
-        elif ITEM_RE.match(line) and (not ordered or not buf or in_ordered or ordered.group(1) == "1"):
+        elif ITEM_RE.match(line) and (
+            not ordered or not buf or in_ordered or ordered.group(1) == "1"
+        ):
             yield from flush()
             buf.append(ITEM_RE.sub("", line, count=1))
             in_ordered = bool(ordered)
@@ -153,13 +185,17 @@ def marker_ids(text):
 
 def has_digit_outside_marker(sentence):
     # a digit glued to a preceding letter belongs to a name such as GPT-4 or H100
-    return bool(re.search(r"(?<![A-Za-z\d])(?<![A-Za-z]-)\d", MARKER_RE.sub("", sentence)))
+    return bool(
+        re.search(r"(?<![A-Za-z\d])(?<![A-Za-z]-)\d", MARKER_RE.sub("", sentence))
+    )
 
 
 def numbers_of(text):
     """The numbers of a text outside markers: commas stripped, a trailing period removed."""
-    return collections.Counter(n.replace(",", "").rstrip(".")
-                               for n in NUMBER_RE.findall(MARKER_RE.sub("", text)))
+    return collections.Counter(
+        n.replace(",", "").rstrip(".")
+        for n in NUMBER_RE.findall(MARKER_RE.sub("", text))
+    )
 
 
 def squash(s):
@@ -187,8 +223,10 @@ def check_report(text, status_of, patch):
     flat = squash(text)
     for p in patch:
         if squash(p["sentence"]) in flat:
-            failures.append(f"patched sentence {p['cid']} ({p['verdict']}) remains: "
-                            f"{p['sentence'][:100]}")
+            failures.append(
+                f"patched sentence {p['cid']} ({p['verdict']}) remains: "
+                f"{p['sentence'][:100]}"
+            )
     return failures
 
 
@@ -200,7 +238,9 @@ def check_translation(report, translation):
     na, nb = numbers_of(report), numbers_of(translation)
     if na != nb:
         only_a, only_b = sorted((na - nb).elements()), sorted((nb - na).elements())
-        failures.append(f"numbers differ: only in report {only_a} / only in translation {only_b}")
+        failures.append(
+            f"numbers differ: only in report {only_a} / only in translation {only_b}"
+        )
     ha = sum(1 for l in report.splitlines() if l.startswith("#"))
     hb = sum(1 for l in translation.splitlines() if l.startswith("#"))
     if ha != hb:
@@ -229,39 +269,86 @@ def json_objects(path):
 def lead_lines(run_dir):
     """One line per lead in collect/leads_SQ*_*.jsonl."""
     out = []
-    for path in sorted(glob.glob(os.path.join(run_dir, "collect", "leads_SQ*_*.jsonl"))):
-        name = os.path.basename(path)[len("leads_"):-len(".jsonl")]
+    for path in sorted(
+        glob.glob(os.path.join(run_dir, "collect", "leads_SQ*_*.jsonl"))
+    ):
+        name = os.path.basename(path)[len("leads_") : -len(".jsonl")]
         for lead in json_objects(path):
             if lead.get("lead"):
-                out.append(f"- {name} ({cell(lead.get('kind', 'lead'))}): {cell(lead['lead'])}"
-                           + (f" Why: {cell(lead['why'])}" if lead.get("why") else ""))
+                out.append(
+                    f"- {name} ({cell(lead.get('kind', 'lead'))}): {cell(lead['lead'])}"
+                    + (f" Why: {cell(lead['why'])}" if lead.get("why") else "")
+                )
     return out
 
 
 def write_sources(run_dir, evidence, cited, gaps):
     by_id = {e["id"]: e for e in evidence}
-    rows = ["| id | publisher | title | date | grade | url | check |", "|---|---|---|---|---|---|---|"]
+    rows = [
+        "| id | publisher | title | date | grade | url | check |",
+        "|---|---|---|---|---|---|---|",
+    ]
     for i in sorted(cited, key=lambda x: int(x[1:])):
         e = by_id.get(i)
         if e:
-            rows.append("| " + " | ".join(cell(x) for x in (
-                i, e["publisher"], e["title"], e["date"], e["grade"], e["url"],
-                e["check"]["status"])) + " |")
-    uncited = [e for e in evidence if e["id"] not in cited and e["check"]["status"] != "fail"]
+            rows.append(
+                "| "
+                + " | ".join(
+                    cell(x)
+                    for x in (
+                        i,
+                        e["publisher"],
+                        e["title"],
+                        e["date"],
+                        e["grade"],
+                        e["url"],
+                        e["check"]["status"],
+                    )
+                )
+                + " |"
+            )
+    uncited = [
+        e for e in evidence if e["id"] not in cited and e["check"]["status"] != "fail"
+    ]
     out = ["# Sources", "", "## Cited", "", *rows, "", "## Uncited passing items", ""]
-    out += [f"- {e['id']}: {e['publisher']}, {e['title']}, {e['url']}" for e in uncited] or ["- none"]
-    out += ["", "## Gaps", "", "```json", json.dumps(gaps, ensure_ascii=False, indent=2), "```", "",
-            "## Leads", "",
-            "Related questions the collectors surfaced. The follow-up sub-questions in `brief.md` "
-            "say which were pursued.", ""]
+    out += [
+        f"- {e['id']}: {e['publisher']}, {e['title']}, {e['url']}" for e in uncited
+    ] or ["- none"]
+    out += [
+        "",
+        "## Gaps",
+        "",
+        "```json",
+        json.dumps(gaps, ensure_ascii=False, indent=2),
+        "```",
+        "",
+        "## Leads",
+        "",
+        "Related questions the collectors surfaced. The follow-up sub-questions in `brief.md` "
+        "say which were pursued.",
+        "",
+    ]
     out += lead_lines(run_dir) or ["- none"]
     out += ["", "## Search log", ""]
-    for path in sorted(glob.glob(os.path.join(run_dir, "collect", "searches_SQ*_*.jsonl"))):
-        name = os.path.basename(path)[len("searches_"):-len(".jsonl")]
-        out += [f"### {name}", "", "| query | purpose | results | new sources |", "|---|---|---|---|"]
-        out += ["| " + " | ".join(cell(r.get(k, "")) for k in
-                                  ("query", "purpose", "results", "new_sources")) + " |"
-                for r in json_objects(path)]
+    for path in sorted(
+        glob.glob(os.path.join(run_dir, "collect", "searches_SQ*_*.jsonl"))
+    ):
+        name = os.path.basename(path)[len("searches_") : -len(".jsonl")]
+        out += [
+            f"### {name}",
+            "",
+            "| query | purpose | results | new sources |",
+            "|---|---|---|---|",
+        ]
+        out += [
+            "| "
+            + " | ".join(
+                cell(r.get(k, ""))
+                for k in ("query", "purpose", "results", "new_sources")
+            )
+            + " |"
+            for r in json_objects(path)
+        ]
         out.append("")
     with open(os.path.join(run_dir, "sources.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(out))
@@ -288,14 +375,21 @@ def main():
                 patch = json.load(f).get("patch", [])
         translation = None
         if args.translation:
-            tpath = args.translation if os.path.isabs(args.translation) \
+            tpath = (
+                args.translation
+                if os.path.isabs(args.translation)
                 else os.path.join(args.run_dir, args.translation)
+            )
             with open(tpath, encoding="utf-8") as f:
                 translation = f.read()
         status_of = {e["id"]: e["check"]["status"] for e in evidence}
         failures = check_report(report, status_of, patch)
-        if glob.glob(os.path.join(args.run_dir, "claims", "batch_*.json")) and not os.path.exists(vpath):
-            failures.append("verification incomplete: claims/batch_*.json exist but verdicts.json does not")
+        if glob.glob(
+            os.path.join(args.run_dir, "claims", "batch_*.json")
+        ) and not os.path.exists(vpath):
+            failures.append(
+                "verification incomplete: claims/batch_*.json exist but verdicts.json does not"
+            )
         if translation is not None:
             failures += check_translation(report, translation)
         cited = set(marker_ids(report))
@@ -305,8 +399,10 @@ def main():
         return 2
     for line in failures:
         print(line)
-    print(f"{len(failures)} failures; {len(cited)} cited ids, {len(evidence)} evidence items; "
-          "sources.md written")
+    print(
+        f"{len(failures)} failures; {len(cited)} cited ids, {len(evidence)} evidence items; "
+        "sources.md written"
+    )
     try:
         for line in count_lines(args.run_dir):
             print(line)
@@ -324,16 +420,20 @@ def count_lines(run_dir):
         with open(vpath, encoding="utf-8") as f:
             v = json.load(f)
         n = collections.Counter(x.get("verdict") for x in v.get("verdicts", []))
-        lines.append(f"verified {len(v.get('verdicts', []))}: supported {n['supported']}, "
-                     f"partial {n['partial']}, unsupported {n['unsupported']}, "
-                     f"contradicted {n['contradicted']}; patched {len(v.get('patch', []))}")
+        lines.append(
+            f"verified {len(v.get('verdicts', []))}: supported {n['supported']}, "
+            f"partial {n['partial']}, unsupported {n['unsupported']}, "
+            f"contradicted {n['contradicted']}; patched {len(v.get('patch', []))}"
+        )
     spath = os.path.join(run_dir, "screen.json")
     if os.path.exists(spath):
         with open(spath, encoding="utf-8") as f:
             c = json.load(f).get("counts", {})
-        lines.append(f"screened {sum(c.values())} sentences: {c.get('drift', 0)} drift, "
-                     f"{c.get('uncited_fact', 0)} uncited facts, "
-                     f"{c.get('own_cited', 0)} readings under a source marker")
+        lines.append(
+            f"screened {sum(c.values())} sentences: {c.get('drift', 0)} drift, "
+            f"{c.get('uncited_fact', 0)} uncited facts, "
+            f"{c.get('own_cited', 0)} readings under a source marker"
+        )
     return lines
 
 

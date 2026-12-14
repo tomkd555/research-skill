@@ -38,7 +38,9 @@ import citation_verifier as cv  # noqa: E402
 import report_check as rc  # noqa: E402
 
 BATCH_SIZE = 5
-SIMILAR = 0.8  # difflib ratio at which a report sentence counts as a screen priority sentence
+SIMILAR = (
+    0.8  # difflib ratio at which a report sentence counts as a screen priority sentence
+)
 
 
 def paper_db_record(run_dir, e):
@@ -46,7 +48,9 @@ def paper_db_record(run_dir, e):
     if not e.get("paper") or not e.get("sq"):
         return None
     try:
-        with open(os.path.join(run_dir, "collect", f"papers_{e['sq']}.json"), encoding="utf-8") as f:
+        with open(
+            os.path.join(run_dir, "collect", f"papers_{e['sq']}.json"), encoding="utf-8"
+        ) as f:
             for rec in json.load(f).get("papers", []):
                 if rec.get("id") == e["paper"]:
                     return rec
@@ -90,14 +94,24 @@ def flagged(sentence, priority):
 
 def main():
     rc._configure_stdout()
-    ap = argparse.ArgumentParser(description="Select cited report sentences for verification.")
+    ap = argparse.ArgumentParser(
+        description="Select cited report sentences for verification."
+    )
     ap.add_argument("--run-dir", required=True)
-    ap.add_argument("--cap", type=int, required=True, help="most claims to verify (10 STANDARD, 25 DEEP)")
+    ap.add_argument(
+        "--cap",
+        type=int,
+        required=True,
+        help="most claims to verify (10 STANDARD, 25 DEEP)",
+    )
     args = ap.parse_args()
     try:
         with open(os.path.join(args.run_dir, "report.md"), encoding="utf-8") as f:
             report = f.read()
-        evidence = {e["id"]: e for e in rc.read_jsonl(os.path.join(args.run_dir, "evidence.jsonl"))}
+        evidence = {
+            e["id"]: e
+            for e in rc.read_jsonl(os.path.join(args.run_dir, "evidence.jsonl"))
+        }
 
         cited, skipped = [], []
         for sec, s in rc.report_sentences(report):
@@ -105,7 +119,11 @@ def main():
             if not ids:
                 continue
             # a missing or failed item is a dangling marker that report_check rejects later
-            if any(i in evidence and evidence[i].get("check", {}).get("status") != "fail" for i in ids):
+            if any(
+                i in evidence
+                and (evidence[i].get("check") or {}).get("status") != "fail"
+                for i in ids
+            ):
                 cited.append((sec, s))
             else:
                 skipped.append(s)
@@ -115,18 +133,27 @@ def main():
         answer = [s for sec, s in cited if sec == "## Answer"]
         rest = [s for sec, s in cited if sec != "## Answer"]
         # a sentence on a study is where a reading goes wrong, so it is verified before a bare figure
-        study = [s for s in rest if any(ck.is_study(evidence.get(i, {})) for i in rc.marker_ids(s))]
+        study = [
+            s
+            for s in rest
+            if any(ck.is_study(evidence.get(i, {})) for i in rc.marker_ids(s))
+        ]
         rest = [s for s in rest if s not in study]
-        ordered = first + answer + study + [s for s in rest if rc.has_digit_outside_marker(s)] \
+        ordered = (
+            first
+            + answer
+            + study
+            + [s for s in rest if rc.has_digit_outside_marker(s)]
             + [s for s in rest if not rc.has_digit_outside_marker(s)]
-        chosen = ordered[:max(args.cap, 0)]
+        )
+        chosen = ordered[: max(args.cap, 0)]
 
         claims = []
         for n, s in enumerate(chosen, 1):
             ev = []
             for i in dict.fromkeys(rc.marker_ids(s)):
                 e = evidence.get(i)
-                if e is None or e.get("check", {}).get("status") == "fail":
+                if e is None or (e.get("check") or {}).get("status") == "fail":
                     continue
                 # the cache file name derives from the url; index.json can lose entries
                 name = cv.cache_name(e["url"])
@@ -136,10 +163,19 @@ def main():
                 if abstract:
                     page = f"abstracts/{i}.txt"
                     os.makedirs(os.path.join(args.run_dir, "abstracts"), exist_ok=True)
-                    with open(os.path.join(args.run_dir, page), "w", encoding="utf-8") as f:
+                    with open(
+                        os.path.join(args.run_dir, page), "w", encoding="utf-8"
+                    ) as f:
                         f.write(abstract)
-                ev.append({"id": i, "quote": e["quote"], "url": e["url"], "page": page,
-                           "context": evidence_context(args.run_dir, e)})
+                ev.append(
+                    {
+                        "id": i,
+                        "quote": e["quote"],
+                        "url": e["url"],
+                        "page": page,
+                        "context": evidence_context(args.run_dir, e),
+                    }
+                )
                 fulltext = (paper_db_record(args.run_dir, e) or {}).get("oa_url")
                 if fulltext:
                     ev[-1]["fulltext"] = fulltext
@@ -155,9 +191,11 @@ def main():
                 os.remove(old)
         paths = []
         for k in range(0, len(claims), BATCH_SIZE):
-            path = os.path.join(args.run_dir, "claims", f"batch_{k // BATCH_SIZE + 1}.json")
+            path = os.path.join(
+                args.run_dir, "claims", f"batch_{k // BATCH_SIZE + 1}.json"
+            )
             with open(path, "w", encoding="utf-8") as f:
-                json.dump(claims[k:k + BATCH_SIZE], f, ensure_ascii=False, indent=2)
+                json.dump(claims[k : k + BATCH_SIZE], f, ensure_ascii=False, indent=2)
             paths.append(path)
     except (OSError, json.JSONDecodeError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -165,10 +203,14 @@ def main():
     print("\n".join(paths))
     for s in skipped:
         print(f"skipped (no usable evidence): {s}")
-    print(f"{len(claims)} claims in {len(paths)} batches; {len(ordered) - len(chosen)} candidates "
-          "dropped by the cap")
+    print(
+        f"{len(claims)} claims in {len(paths)} batches; {len(ordered) - len(chosen)} candidates "
+        "dropped by the cap"
+    )
     if priority:
-        print(f"{sum(1 for s in chosen if s in first)} screen priority sentences within the cap")
+        print(
+            f"{sum(1 for s in chosen if s in first)} screen priority sentences within the cap"
+        )
     return 0
 
 

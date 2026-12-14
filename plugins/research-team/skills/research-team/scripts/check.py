@@ -40,6 +40,7 @@ failed) / 2 = usage or I/O error
 """
 
 import argparse
+import contextlib
 import glob
 import json
 import os
@@ -48,20 +49,49 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "literature-review", "scripts"))
+sys.path.insert(
+    0,
+    os.path.join(
+        os.path.dirname(os.path.dirname(HERE)), "literature-review", "scripts"
+    ),
+)
 
 import citation_verifier as cv  # noqa: E402
 import paper_search as ps  # noqa: E402
 import triage_sources as ts  # noqa: E402
 
-REQUIRED = ["sq", "claim", "quote", "url", "title", "publisher", "date", "grade", "cluster",
-            "stance", "kind"]
-ENUMS = {"grade": ("A", "B", "C"), "stance": ("supports", "opposes", "context"),
-         "kind": ("fact", "figure", "estimate")}
+REQUIRED = [
+    "sq",
+    "claim",
+    "quote",
+    "url",
+    "title",
+    "publisher",
+    "date",
+    "grade",
+    "cluster",
+    "stance",
+    "kind",
+]
+ENUMS = {
+    "grade": ("A", "B", "C"),
+    "stance": ("supports", "opposes", "context"),
+    "kind": ("fact", "figure", "estimate"),
+}
 # how a study produced its result, and what the quoted passage is within the study
-STUDY_ENUMS = {"design": ("synthesis", "experiment", "observational", "benchmark", "simulation",
-                          "case", "theory", "argument"),
-               "role": ("result", "background", "method", "limitation", "interpretation")}
+STUDY_ENUMS = {
+    "design": (
+        "synthesis",
+        "experiment",
+        "observational",
+        "benchmark",
+        "simulation",
+        "case",
+        "theory",
+        "argument",
+    ),
+    "role": ("result", "background", "method", "limitation", "interpretation"),
+}
 BASIS_MIN = 20
 DATE_RE = re.compile(r"^(\d{4}(-\d{2}(-\d{2})?)?|unknown)$")
 FILE_RE = re.compile(r"^SQ(\d+)_(web|academic)\.jsonl$")
@@ -69,10 +99,14 @@ CONTEXT = 400
 MAX_LINES = 40
 # the only differences a verbatim quote may carry: typographic quotes, dashes, soft hyphens,
 # zero-width characters and whitespace
-FOLD = str.maketrans({**dict.fromkeys("\u201c\u201d\u201e\u201f\u2033", '"'),
-                      **dict.fromkeys("\u2018\u2019\u201a\u201b\u2032", "'"),
-                      **dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"),
-                      **dict.fromkeys("\u00ad\u200b\u200c\u200d\ufeff", None)})
+FOLD = str.maketrans(
+    {
+        **dict.fromkeys("\u201c\u201d\u201e\u201f\u2033", '"'),
+        **dict.fromkeys("\u2018\u2019\u201a\u201b\u2032", "'"),
+        **dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"),
+        **dict.fromkeys("\u00ad\u200b\u200c\u200d\ufeff", None),
+    }
+)
 
 
 def _configure_stdout():
@@ -96,7 +130,9 @@ def read_jsonl(path):
                 rows.append((k, None, f"invalid JSON ({exc.msg})"))
                 continue
             if not isinstance(item, dict):
-                rows.append((k, None, "the line holds a value other than a JSON object"))
+                rows.append(
+                    (k, None, "the line holds a value other than a JSON object")
+                )
                 continue
             rows.append((k, item, None))
     return rows
@@ -117,7 +153,9 @@ def page_text(run_dir, url):
     rewrite the index without a lock) does not hide a cached page.
     """
     try:
-        with open(os.path.join(run_dir, "pages", cv.cache_name(url)), encoding="utf-8") as f:
+        with open(
+            os.path.join(run_dir, "pages", cv.cache_name(url)), encoding="utf-8"
+        ) as f:
             return cv.strip_cache_header(f.read())
     except OSError:
         return None
@@ -129,7 +167,10 @@ def paper_record(run_dir, item, dbs):
     name = f"collect/papers_{sq}.json"
     if sq not in dbs:
         try:
-            dbs[sq] = {p["id"]: p for p in ps._load_db(os.path.join(run_dir, name)).get("papers", [])}
+            dbs[sq] = {
+                p["id"]: p
+                for p in ps._load_db(os.path.join(run_dir, name)).get("papers", [])
+            }
         except SystemExit:  # _load_db exits on a missing or unreadable db
             path = os.path.join(run_dir, name)
             dbs[sq] = f"malformed papers db {name}" if os.path.exists(path) else {}
@@ -155,7 +196,10 @@ def squeeze(text):
 def numbers_present(quote, body):
     """Every digit run of the quote must stand alone somewhere in the body (both normalised)."""
     nq, nb = cv.normalize_text(quote), cv.normalize_text(body)
-    return all(re.search(r"(?<!\d)" + re.escape(n) + r"(?!\d)", nb) for n in re.findall(r"\d+", nq))
+    return all(
+        re.search(r"(?<!\d)" + re.escape(n) + r"(?!\d)", nb)
+        for n in re.findall(r"\d+", nq)
+    )
 
 
 def file_sq_error(path, item):
@@ -172,8 +216,11 @@ def is_study(item):
 
 
 def has_reading(item):
-    return all(item.get(k) in allowed for k, allowed in STUDY_ENUMS.items()) \
-        and isinstance(item.get("basis"), str) and len(item["basis"].strip()) >= BASIS_MIN
+    return (
+        all(item.get(k) in allowed for k, allowed in STUDY_ENUMS.items())
+        and isinstance(item.get("basis"), str)
+        and len(item["basis"].strip()) >= BASIS_MIN
+    )
 
 
 def study_error(item):
@@ -184,8 +231,10 @@ def study_error(item):
         if item.get(key) not in allowed:
             return f"a study item (paper, doi or arxiv_id set) needs {key}: one of {', '.join(allowed)}"
     if not has_reading(item):
-        return ("a study item needs basis: who or what was studied and how many, where and when, "
-                "what was measured and against what")
+        return (
+            "a study item needs basis: who or what was studied and how many, where and when, "
+            "what was measured and against what"
+        )
     return None
 
 
@@ -193,10 +242,16 @@ def bare_ids(item):
     """Strip the URL and scheme prefixes from doi and arxiv_id: the paper db and the resolvers
     take the bare id."""
     if isinstance(item.get("doi"), str):
-        item["doi"] = re.sub(r"^(https?://(dx\.)?doi\.org/|doi:)\s*", "", item["doi"].strip(), flags=re.I)
+        item["doi"] = re.sub(
+            r"^(https?://(dx\.)?doi\.org/|doi:)\s*", "", item["doi"].strip(), flags=re.I
+        )
     if isinstance(item.get("arxiv_id"), str):
-        item["arxiv_id"] = re.sub(r"^(https?://arxiv\.org/abs/|arxiv:)\s*", "",
-                                  item["arxiv_id"].strip(), flags=re.I)
+        item["arxiv_id"] = re.sub(
+            r"^(https?://arxiv\.org/abs/|arxiv:)\s*",
+            "",
+            item["arxiv_id"].strip(),
+            flags=re.I,
+        )
 
 
 def lint_item(run_dir, item, dbs):
@@ -220,7 +275,10 @@ def lint_item(run_dir, item, dbs):
         rec, err = paper_record(run_dir, item, dbs)
         if err:
             return err, None
-        if not (same_id(item.get("doi"), rec.get("doi")) and same_id(item.get("arxiv_id"), rec.get("arxiv_id"))):
+        if not (
+            same_id(item.get("doi"), rec.get("doi"))
+            and same_id(item.get("arxiv_id"), rec.get("arxiv_id"))
+        ):
             return "paper id points to a different record", None
         abstract = rec.get("abstract") or ""
         if ps.norm_text(item["quote"]) not in ps.norm_text(abstract):
@@ -237,8 +295,10 @@ def lint_item(run_dir, item, dbs):
         match, detail = cv.check_quote_match(item["quote"], text)
         if match != "found":
             return f"quote not found in the cached page ({detail})", match
-        return f"quote not verbatim in the cached page ({detail}); copy it again from the page", \
-            "not_found"
+        return (
+            f"quote not verbatim in the cached page ({detail}); copy it again from the page",
+            "not_found",
+        )
     return None, "found"
 
 
@@ -281,7 +341,7 @@ def context_of(text, quote):
     i = body.find(nq)
     if i < 0:
         return nq
-    return body[max(0, i - CONTEXT):i + len(nq) + CONTEXT]
+    return body[max(0, i - CONTEXT) : i + len(nq) + CONTEXT]
 
 
 def study_line(item):
@@ -299,13 +359,21 @@ def write_digest(run_dir, sq, items):
         if it["check"]["status"] == "fail":
             continue
         text = None if it.get("paper") else page_text(run_dir, it["url"])
-        lines += [f"### {it['id']} ({it['grade']}, {it['stance']}, {it['kind']}) "
-                  f"{it['check']['status']}, cluster {it['cluster']}", "",
-                  it["claim"], "", f"{it['publisher']}, {it['date']}, {it['url']}", ""]
+        lines += [
+            f"### {it['id']} ({it['grade']}, {it['stance']}, {it['kind']}) "
+            f"{it['check']['status']}, cluster {it['cluster']}",
+            "",
+            it["claim"],
+            "",
+            f"{it['publisher']}, {it['date']}, {it['url']}",
+            "",
+        ]
         if study_line(it):
             lines += [study_line(it), ""]
         lines += ["> " + (context_of(text, it["quote"]) if text else it["quote"]), ""]
-        if it.get("paper"):  # the writer reads the quote inside its abstract, once per paper
+        if it.get(
+            "paper"
+        ):  # the writer reads the quote inside its abstract, once per paper
             rec, _ = paper_record(run_dir, it, dbs)
             abstract = " ".join(((rec or {}).get("abstract") or "").split())
             if abstract and it["paper"] in abstract_at:
@@ -323,13 +391,17 @@ def item_cluster(item):
     left at the URL's domain refined to the account on platform hosts; any other value kept."""
     arxiv = str(item.get("arxiv_id") or "").strip().lower()
     doi = str(item.get("doi") or "").strip().lower()
-    if not arxiv and doi.startswith("10.48550/arxiv."):  # the DOI DataCite gives an arXiv preprint
-        arxiv = doi[len("10.48550/arxiv."):]
+    if not arxiv and doi.startswith(
+        "10.48550/arxiv."
+    ):  # the DOI DataCite gives an arXiv preprint
+        arxiv = doi[len("10.48550/arxiv.") :]
     if arxiv:
         return "arxiv:" + re.sub(r"v\d+$", "", arxiv)
     if doi:
         return "doi:" + doi
-    if isinstance(item.get("cluster"), str) and item["cluster"] == ts.registrable_domain(item["url"]):
+    if isinstance(item.get("cluster"), str) and item[
+        "cluster"
+    ] == ts.registrable_domain(item["url"]):
         return ts.origin(item["url"])
     return item.get("cluster")
 
@@ -344,7 +416,11 @@ def check_items(run_dir, items, offline, dbs):
     for it in items:
         reason, qm = lint_item(run_dir, it, dbs)
         if reason:
-            it["check"] = {"status": "fail", "quote_match": qm or "n/a", "detail": reason}
+            it["check"] = {
+                "status": "fail",
+                "quote_match": qm or "n/a",
+                "detail": reason,
+            }
             continue
         keys = []
         if not it.get("paper"):  # a paper item has no page to reach
@@ -352,23 +428,41 @@ def check_items(run_dir, items, offline, dbs):
             records.setdefault(keys[-1], {"url": it["url"]})
         if it.get("doi") or it.get("arxiv_id"):
             keys.append(f"D:{it.get('doi')}|{it.get('arxiv_id')}")
-            records.setdefault(keys[-1], {"url": "", "doi": it.get("doi"), "arxiv_id": it.get("arxiv_id")})
+            records.setdefault(
+                keys[-1],
+                {"url": "", "doi": it.get("doi"), "arxiv_id": it.get("arxiv_id")},
+            )
         pending.append((it, qm, keys))
     results = {}
     if records:
-        recs = [{"id": k, "verbatim_quote": "", "source": src} for k, src in records.items()]
-        out = cv.run({"evidence": recs}, None, cv.DEFAULT_TIMEOUT, offline,
-                     pages_dir=os.path.join(run_dir, "pages"))
+        recs = [
+            {"id": k, "verbatim_quote": "", "source": src} for k, src in records.items()
+        ]
+        out = cv.run(
+            {"evidence": recs},
+            None,
+            cv.DEFAULT_TIMEOUT,
+            offline,
+            pages_dir=os.path.join(run_dir, "pages"),
+        )
         results = {r["id"]: r for r in out["results"]}
     for it, qm, keys in pending:
         sev = "PASS"
         for k in keys:
             sev = cv.bump(sev, results[k]["severity"])
         # the pass sends an empty quote; the lint already matched the real one
-        detail = " / ".join(re.sub(r"( / )?quote: no verbatim_quote", "", results[k]["detail"])
-                            for k in keys) or "paper abstract matched"
-        it["check"] = {"status": {"PASS": "pass", "WARN": "warn", "CRITICAL": "fail"}[sev],
-                       "quote_match": qm, "detail": detail}
+        detail = (
+            " / ".join(
+                re.sub(r"( / )?quote: no verbatim_quote", "", results[k]["detail"])
+                for k in keys
+            )
+            or "paper abstract matched"
+        )
+        it["check"] = {
+            "status": {"PASS": "pass", "WARN": "warn", "CRITICAL": "fail"}[sev],
+            "quote_match": qm,
+            "detail": detail,
+        }
 
 
 def append(run_dir, path, offline):
@@ -383,8 +477,11 @@ def append(run_dir, path, offline):
     def key(it):
         return str(it.get("url")), str(it.get("quote"))
 
-    failed_at = {key(it): n for n, it in enumerate(everything)
-                 if it.get("check", {}).get("status") == "fail"}
+    failed_at = {
+        key(it): n
+        for n, it in enumerate(everything)
+        if (it.get("check") or {}).get("status") == "fail"
+    }
     seen = {key(it) for it in everything} - set(failed_at)
     next_id = max([int(it["id"][1:]) for it in everything] + [0]) + 1
     new, lines = [], []
@@ -411,12 +508,21 @@ def append(run_dir, path, offline):
     with open(ev_path, "w", encoding="utf-8") as f:
         for it in everything:
             f.write(json.dumps(it, ensure_ascii=False) + "\n")
-    for sq in dict.fromkeys(it.get("sq") for it in new if isinstance(it.get("sq"), str)):
+    for sq in dict.fromkeys(
+        it.get("sq") for it in new if isinstance(it.get("sq"), str)
+    ):
         write_digest(run_dir, sq, [it for it in everything if it.get("sq") == sq])
-    lines += [f"{it['id']} {it['check']['status']}: {it['check']['detail'][:160]}" for it in new]
+    lines += [
+        f"{it['id']} {it['check']['status']}: {it['check']['detail'][:160]}"
+        for it in new
+    ]
     print("\n".join(lines) or "nothing new to add")
-    return 1 if any(it["check"]["status"] == "fail" for it in new) or any(
-        l.startswith("line ") for l in lines) else 0
+    return (
+        1
+        if any(it["check"]["status"] == "fail" for it in new)
+        or any(l.startswith("line ") for l in lines)
+        else 0
+    )
 
 
 def merge(run_dir, only, offline):
@@ -426,7 +532,11 @@ def merge(run_dir, only, offline):
         return 2
     dbs = {}
     ev_path = os.path.join(run_dir, "evidence.jsonl")
-    old = [it for _, it, _ in read_jsonl(ev_path) if it] if only and os.path.exists(ev_path) else []
+    old = (
+        [it for _, it, _ in read_jsonl(ev_path) if it]
+        if only and os.path.exists(ev_path)
+        else []
+    )
     next_id = max([int(it["id"][1:]) for it in old] + [0]) + 1
 
     items, shape_fail = [], []
@@ -452,38 +562,67 @@ def merge(run_dir, only, offline):
         for it in ordered:
             f.write(json.dumps(it, ensure_ascii=False) + "\n")
 
-    nums = {m.group(1) for m in (FILE_RE.match(os.path.basename(p)) for p in
-                                 glob.glob(os.path.join(run_dir, "collect", "SQ*_*.jsonl"))) if m}
-    try:
+    nums = {
+        m.group(1)
+        for m in (
+            FILE_RE.match(os.path.basename(p))
+            for p in glob.glob(os.path.join(run_dir, "collect", "SQ*_*.jsonl"))
+        )
+        if m
+    }
+    with contextlib.suppress(OSError):
         with open(os.path.join(run_dir, "brief.md"), encoding="utf-8") as f:
             nums |= set(re.findall(r"^\s*-\s*SQ(\d+):", f.read(), re.M))
-    except OSError:
-        pass
     sqs = [f"SQ{n}" for n in sorted(nums, key=int)]
     for sq in sqs if only is None else [only]:
         write_digest(run_dir, sq, [it for it in ordered if it.get("sq") == sq])
-    failed = [{"id": it["id"], "reason": it["check"]["detail"]} for it in ordered
-              if it["check"]["status"] == "fail"]
+    failed = [
+        {"id": it["id"], "reason": it["check"]["detail"]}
+        for it in ordered
+        if it["check"]["status"] == "fail"
+    ]
     failed += [{"id": f"{name}:line {k}", "reason": err} for name, k, err in shape_fail]
-    failed += [{"id": name, "reason": "file name does not match SQ{n}_web.jsonl or SQ{n}_academic.jsonl"}
-               for name in bad_files]
+    failed += [
+        {
+            "id": name,
+            "reason": "file name does not match SQ{n}_web.jsonl or SQ{n}_academic.jsonl",
+        }
+        for name in bad_files
+    ]
     if only:  # shape failures of the other sub-questions stay from the earlier run
         prev = load_json(os.path.join(run_dir, "gaps.json"), {}).get("failed", [])
         listed = {f_["id"] for f_ in failed}
-        failed += [f_ for f_ in prev if not f_["id"].startswith("E")
-                   and not f_["id"].startswith(only + "_") and f_["id"] not in listed]
-    empty = [sq for sq in sqs if not any(it.get("sq") == sq and it["check"]["status"] != "fail"
-                                         for it in ordered)]
+        failed += [
+            f_
+            for f_ in prev
+            if not f_["id"].startswith("E")
+            and not f_["id"].startswith(only + "_")
+            and f_["id"] not in listed
+        ]
+    empty = [
+        sq
+        for sq in sqs
+        if not any(
+            it.get("sq") == sq and it["check"]["status"] != "fail" for it in ordered
+        )
+    ]
     with open(os.path.join(run_dir, "gaps.json"), "w", encoding="utf-8") as f:
-        json.dump({"empty_sq": empty, "failed": failed}, f, ensure_ascii=False, indent=2)
+        json.dump(
+            {"empty_sq": empty, "failed": failed}, f, ensure_ascii=False, indent=2
+        )
 
     summary = []
     for sq in sqs:
         its = [it for it in ordered if it.get("sq") == sq]
-        n = {s: sum(1 for it in its if it["check"]["status"] == s) for s in ("pass", "warn", "fail")}
+        n = {
+            s: sum(1 for it in its if it["check"]["status"] == s)
+            for s in ("pass", "warn", "fail")
+        }
         clusters = {it["cluster"] for it in its if it["check"]["status"] != "fail"}
-        summary.append(f"{sq}: pass {n['pass']}, warn {n['warn']}, fail {n['fail']}, "
-                       f"independent clusters {len(clusters)}")
+        summary.append(
+            f"{sq}: pass {n['pass']}, warn {n['warn']}, fail {n['fail']}, "
+            f"independent clusters {len(clusters)}"
+        )
     room = max(MAX_LINES - len(summary) - 1, 0)
     summary += [f"fail {f_['id']}: {f_['reason'][:160]}" for f_ in failed[:room]]
     if len(failed) > room:
@@ -494,12 +633,21 @@ def merge(run_dir, only, offline):
 
 def main():
     _configure_stdout()
-    ap = argparse.ArgumentParser(description="Lint collector files and merge them into evidence.jsonl.")
+    ap = argparse.ArgumentParser(
+        description="Lint collector files and merge them into evidence.jsonl."
+    )
     ap.add_argument("--run-dir", required=True)
-    ap.add_argument("--lint", metavar="FILE", help="shape-check one collector file; no network")
-    ap.add_argument("--only", metavar="SQn", help="re-run the merge for one sub-question")
-    ap.add_argument("--append", metavar="FILE",
-                    help="check the items of FILE and add them after the highest evidence id")
+    ap.add_argument(
+        "--lint", metavar="FILE", help="shape-check one collector file; no network"
+    )
+    ap.add_argument(
+        "--only", metavar="SQn", help="re-run the merge for one sub-question"
+    )
+    ap.add_argument(
+        "--append",
+        metavar="FILE",
+        help="check the items of FILE and add them after the highest evidence id",
+    )
     ap.add_argument("--offline", action="store_true", help="no network (tests)")
     args = ap.parse_args()
     args.only = args.only.upper() if args.only else None

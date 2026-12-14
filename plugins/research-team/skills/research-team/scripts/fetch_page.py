@@ -41,11 +41,19 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 
-from citation_verifier import (DEFAULT_TIMEOUT, HostThrottle, _configure_stdout, cache_name,
-                               decode_body, html_to_text, http_fetch, normalize_text)
+from citation_verifier import (
+    DEFAULT_TIMEOUT,
+    HostThrottle,
+    _configure_stdout,
+    cache_name,
+    decode_body,
+    html_to_text,
+    http_fetch,
+    normalize_text,
+)
 
-WRAP_WIDTH = 200        # target line length; one grep hit is one line of reading
-MIN_CHARS = 400         # below this, the body was not really fetched (JS-rendered, paywalled)
+WRAP_WIDTH = 200  # target line length; one grep hit is one line of reading
+MIN_CHARS = 400  # below this, the body was not really fetched (JS-rendered, paywalled)
 DEFAULT_WORKERS = 4
 BREAK_CHARS = (" ", ".", ",", ";", "。", "、", "）", "」")
 NUMBER_CHARS = frozenset("0123456789.,%")
@@ -73,13 +81,19 @@ def wrap_text(s, width=WRAP_WIDTH):
         if n - i <= width:
             lines.append(s[i:])
             break
-        cut = next((j + 1 for j in range(width - 1, width // 2 - 1, -1)
-                    if s[i + j] in BREAK_CHARS and not _inside_number(s, i + j + 1)), None)
+        cut = next(
+            (
+                j + 1
+                for j in range(width - 1, width // 2 - 1, -1)
+                if s[i + j] in BREAK_CHARS and not _inside_number(s, i + j + 1)
+            ),
+            None,
+        )
         if cut is None:
             cut = width
             while _inside_number(s, i + cut):
                 cut += 1  # move the cut to the end of the number run
-        lines.append(s[i:i + cut])
+        lines.append(s[i : i + cut])
         i += cut
     return "\n".join(lines)
 
@@ -180,8 +194,10 @@ def _atomic_write(path, content):
 def _write_cache(path, url, text):
     """Write the header block plus the wrapped body, shared by a web fetch and a local ingest."""
     accessed = datetime.date.today().isoformat()
-    header = (f"# url: {url}\n# accessed: {accessed}\n# chars: {len(text)}\n"
-              "# Line breaks belong to this cache alone; the source has its own. Quote from inside one line.\n\n")
+    header = (
+        f"# url: {url}\n# accessed: {accessed}\n# chars: {len(text)}\n"
+        "# Line breaks belong to this cache alone; the source has its own. Quote from inside one line.\n\n"
+    )
     _atomic_write(path, header + wrap_text(text) + "\n")
 
 
@@ -204,14 +220,20 @@ def decompress(raw, encoding):
         try:
             return zlib.decompress(raw)
         except zlib.error:
-            return zlib.decompress(raw, -15)  # some servers send raw deflate with no zlib header
+            return zlib.decompress(
+                raw, -15
+            )  # some servers send raw deflate with no zlib header
     return raw
 
 
 def body_text(raw, headers):
     """Extract (text, None) from a fetched body by its content, else (None, unsupported detail)."""
     # get_content_type() reports text/plain when the header is absent; treat that as unknown
-    ctype = headers.get_content_type() if headers is not None and headers.get("Content-Type") else ""
+    ctype = (
+        headers.get_content_type()
+        if headers is not None and headers.get("Content-Type")
+        else ""
+    )
     charset = headers.get_content_charset() if headers is not None else None
     if raw[:5] == b"%PDF-":
         text, missing = pdf_text(io.BytesIO(raw))
@@ -221,17 +243,25 @@ def body_text(raw, headers):
             with zipfile.ZipFile(io.BytesIO(raw)) as zf:
                 names = zf.namelist()
         except zipfile.BadZipFile:
-            names = None  # text that starts with "PK", such as "PKCS #11", falls through
+            names = (
+                None  # text that starts with "PK", such as "PKCS #11", falls through
+            )
         if names is not None:
             if "word/document.xml" not in names:
                 return None, f"unsupported content type: {ctype or 'zip'}"
             try:
                 return docx_text(io.BytesIO(raw)), None
-            except Exception as exc:  # a corrupt entry or malformed XML, as ingest_one reports
+            except (
+                Exception
+            ) as exc:  # a corrupt entry or malformed XML, as ingest_one reports
                 return None, f"unreadable DOCX: {exc.__class__.__name__}: {exc}"
     if ctype in PLAIN_TYPES:
         return decode_body(raw, charset), None
-    if ctype.startswith("text/") or ctype in ("", "application/xhtml+xml", "application/xml"):
+    if ctype.startswith("text/") or ctype in (
+        "",
+        "application/xhtml+xml",
+        "application/xml",
+    ):
         return html_to_text(raw, charset), None
     return None, f"unsupported content type: {ctype}"
 
@@ -240,38 +270,85 @@ def fetch_one(url, run_dir, timeout, min_chars, force, throttle):
     """Fetch one URL into the cache. Returns the result dict."""
     path = os.path.join(run_dir, "pages", cache_name(url))
     if os.path.exists(path) and not force:
-        return {"url": url, "status": "cached", "path": path,
-                "chars": cached_chars(path), "detail": "already fetched (no duplicate fetch)"}
+        return {
+            "url": url,
+            "status": "cached",
+            "path": path,
+            "chars": cached_chars(path),
+            "detail": "already fetched (no duplicate fetch)",
+        }
 
-    status, raw, headers, err, truncated = http_fetch(url, timeout, method="GET", throttle=throttle)
+    status, raw, headers, err, truncated = http_fetch(
+        url, timeout, method="GET", throttle=throttle
+    )
     if status is None or status >= 400 or raw is None:
-        return {"url": url, "status": "unreachable", "path": None, "chars": 0,
-                "detail": f"GET failed: {err or status}"}
+        return {
+            "url": url,
+            "status": "unreachable",
+            "path": None,
+            "chars": 0,
+            "detail": f"GET failed: {err or status}",
+        }
     if truncated and raw[:5] == b"%PDF-":
-        return {"url": url, "status": "unsupported", "path": None, "chars": 0,
-                "detail": "PDF larger than 50 MB"}
+        return {
+            "url": url,
+            "status": "unsupported",
+            "path": None,
+            "chars": 0,
+            "detail": "PDF larger than 50 MB",
+        }
     if truncated and raw[:2] == b"PK":
-        return {"url": url, "status": "unsupported", "path": None, "chars": 0,
-                "detail": "document larger than 50 MB"}
+        return {
+            "url": url,
+            "status": "unsupported",
+            "path": None,
+            "chars": 0,
+            "detail": "document larger than 50 MB",
+        }
     try:
         raw = decompress(raw, headers.get("Content-Encoding"))
     except (zlib.error, EOFError, OSError) as exc:
-        return {"url": url, "status": "unreachable", "path": None, "chars": 0,
-                "detail": f"GET failed: cannot decompress the body ({exc})"}
+        return {
+            "url": url,
+            "status": "unreachable",
+            "path": None,
+            "chars": 0,
+            "detail": f"GET failed: cannot decompress the body ({exc})",
+        }
     text, unsupported = body_text(raw, headers)
     if unsupported:
-        return {"url": url, "status": "unsupported", "path": None, "chars": 0, "detail": unsupported}
+        return {
+            "url": url,
+            "status": "unsupported",
+            "path": None,
+            "chars": 0,
+            "detail": unsupported,
+        }
     is_pdf = raw[:5] == b"%PDF-"
     text = normalize_text(text)
     if len(text) < min_chars:
         where = "in the PDF text layer" if is_pdf else "of body"
-        return {"url": url, "status": "thin", "path": None, "chars": len(text),
-                "detail": f"only {len(text)} characters {where}"
-                          + ("" if is_pdf else " (JavaScript-rendered or paywalled; find another copy or source)")}
+        return {
+            "url": url,
+            "status": "thin",
+            "path": None,
+            "chars": len(text),
+            "detail": f"only {len(text)} characters {where}"
+            + (
+                ""
+                if is_pdf
+                else " (JavaScript-rendered or paywalled; find another copy or source)"
+            ),
+        }
 
     _write_cache(path, url, text)
-    return {"url": url, "status": "fetched", "path": path, "chars": len(text),
-            "detail": f"HTTP {status}" + (" (PDF)" if is_pdf else "")}
+    return {
+        "url": url,
+        "status": "fetched",
+        "path": path,
+        "chars": len(text),
+        "detail": f"HTTP {status}" + (" (PDF)" if is_pdf else ""),
+    }
 
 
 def ingest_one(path, run_dir, min_chars=MIN_CHARS, force=False):
@@ -285,29 +362,60 @@ def ingest_one(path, run_dir, min_chars=MIN_CHARS, force=False):
     fs_path = urllib.request.url2pathname(urllib.parse.urlsplit(url).path)
     cache_path = os.path.join(run_dir, "pages", cache_name(url))
     if os.path.exists(cache_path) and not force:
-        return {"url": url, "status": "cached", "path": cache_path,
-                "chars": cached_chars(cache_path), "detail": "already ingested (no duplicate read)"}
+        return {
+            "url": url,
+            "status": "cached",
+            "path": cache_path,
+            "chars": cached_chars(cache_path),
+            "detail": "already ingested (no duplicate read)",
+        }
 
     if not os.path.exists(fs_path):
-        return {"url": url, "status": "unreachable", "path": None, "chars": 0,
-                "detail": f"file not found: {fs_path}"}
+        return {
+            "url": url,
+            "status": "unreachable",
+            "path": None,
+            "chars": 0,
+            "detail": f"file not found: {fs_path}",
+        }
 
     try:
         text, status, detail = extract_local_text(fs_path)
     except Exception as exc:
-        return {"url": url, "status": "unreadable", "path": None, "chars": 0,
-                "detail": f"extraction raised {exc.__class__.__name__}: {exc}"}
+        return {
+            "url": url,
+            "status": "unreadable",
+            "path": None,
+            "chars": 0,
+            "detail": f"extraction raised {exc.__class__.__name__}: {exc}",
+        }
     if status:
-        return {"url": url, "status": status, "path": None, "chars": 0, "detail": detail}
+        return {
+            "url": url,
+            "status": status,
+            "path": None,
+            "chars": 0,
+            "detail": detail,
+        }
 
     text = normalize_text(text)
     if len(text) < min_chars:
-        return {"url": url, "status": "thin", "path": None, "chars": len(text),
-                "detail": f"only {len(text)} characters of body"}
+        return {
+            "url": url,
+            "status": "thin",
+            "path": None,
+            "chars": len(text),
+            "detail": f"only {len(text)} characters of body",
+        }
 
     _write_cache(cache_path, url, text)
-    return {"url": url, "status": "ingested", "path": cache_path, "chars": len(text),
-            "detail": f"local file: {fs_path}"}
+    return {
+        "url": url,
+        "status": "ingested",
+        "path": cache_path,
+        "chars": len(text),
+        "detail": f"local file: {fs_path}",
+    }
 
 
 def update_index(run_dir, results=None):
@@ -325,13 +433,23 @@ def update_index(run_dir, results=None):
         try:
             with open(os.path.join(pages, name), encoding="utf-8") as f:
                 head = [f.readline() for _ in range(3)]
-            url = head[0].split(":", 1)[1].strip() if head[0].startswith("# url:") else None
-            chars = int(head[2].split(":", 1)[1]) if head[2].startswith("# chars:") else None
+            url = (
+                head[0].split(":", 1)[1].strip()
+                if head[0].startswith("# url:")
+                else None
+            )
+            chars = (
+                int(head[2].split(":", 1)[1])
+                if head[2].startswith("# chars:")
+                else None
+            )
         except (OSError, ValueError):
             continue
         if url and chars is not None:
             index[url] = {"path": name, "chars": chars}
-    _atomic_write(index_path, json.dumps(index, ensure_ascii=False, indent=2, sort_keys=True))
+    _atomic_write(
+        index_path, json.dumps(index, ensure_ascii=False, indent=2, sort_keys=True)
+    )
     return index_path
 
 
@@ -349,15 +467,25 @@ def fetch_or_ingest(u, run_dir, timeout, min_chars, force, throttle):
 def main():
     _configure_stdout()
     parser = argparse.ArgumentParser(
-        description="Fetch source pages, or ingest local materials, and cache their text")
-    parser.add_argument("urls", nargs="+",
-                        help="URLs to fetch, or local paths / file:// URLs to ingest")
-    parser.add_argument("--run-dir", required=True, help="output directory (pages/ is created under it)")
+        description="Fetch source pages, or ingest local materials, and cache their text"
+    )
+    parser.add_argument(
+        "urls", nargs="+", help="URLs to fetch, or local paths / file:// URLs to ingest"
+    )
+    parser.add_argument(
+        "--run-dir", required=True, help="output directory (pages/ is created under it)"
+    )
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
     parser.add_argument("--workers", type=int, default=DEFAULT_WORKERS)
-    parser.add_argument("--min-chars", type=int, default=MIN_CHARS,
-                        help=f"minimum characters to count as a body (default {MIN_CHARS})")
-    parser.add_argument("--force", action="store_true", help="fetch again even when cached")
+    parser.add_argument(
+        "--min-chars",
+        type=int,
+        default=MIN_CHARS,
+        help=f"minimum characters to count as a body (default {MIN_CHARS})",
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="fetch again even when cached"
+    )
     parser.add_argument("--json", action="store_true", help="print JSON")
     args = parser.parse_args()
 
@@ -365,8 +493,18 @@ def main():
     urls = list(dict.fromkeys(args.urls))  # drop repeated URLs in the arguments
     workers = max(1, min(args.workers, len(urls)))
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(fetch_or_ingest, u, args.run_dir, args.timeout,
-                               args.min_chars, args.force, throttle) for u in urls]
+        futures = [
+            pool.submit(
+                fetch_or_ingest,
+                u,
+                args.run_dir,
+                args.timeout,
+                args.min_chars,
+                args.force,
+                throttle,
+            )
+            for u in urls
+        ]
         results = [f.result() for f in futures]  # keep the input order
 
     try:
@@ -375,16 +513,31 @@ def main():
         print(f"error: cannot write index.json: {e}", file=sys.stderr)
         return 2
 
-    failed = [r for r in results if r["status"] not in ("fetched", "cached", "ingested")]
+    failed = [
+        r for r in results if r["status"] not in ("fetched", "cached", "ingested")
+    ]
     if args.json:
-        print(json.dumps({"results": results, "index": index_path,
-                          "failed": len(failed)}, ensure_ascii=False, indent=2))
+        print(
+            json.dumps(
+                {"results": results, "index": index_path, "failed": len(failed)},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
     else:
         for r in results:
-            print(f"[{r['status']}] {r['url']}"
-                  + (f" -> {r['path']} ({r['chars']} chars)" if r["path"] else f" - {r['detail']}"))
+            print(
+                f"[{r['status']}] {r['url']}"
+                + (
+                    f" -> {r['path']} ({r['chars']} chars)"
+                    if r["path"]
+                    else f" - {r['detail']}"
+                )
+            )
         if failed:
-            print(f"{len(failed)} URL(s) not cached; find another copy or source (research-collector.md)")
+            print(
+                f"{len(failed)} URL(s) not cached; find another copy or source (research-collector.md)"
+            )
 
     return 1 if failed else 0
 

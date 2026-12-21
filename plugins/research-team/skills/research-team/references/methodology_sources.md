@@ -1,6 +1,6 @@
 # Methodology sources
 
-The published evidence behind research-team's design, as of 2.0. No execution path reads this file.
+The published evidence behind research-team's design, as of 2.0; the notes cover 2.1 and 3.0. No execution path reads this file.
 Every arXiv ID below was resolved against the arXiv API on 2026-10-24, and the title and first
 author matched. Tiers: **peer-reviewed** (journal or archival conference), **preprint**, and
 **first-party** (an engineering post or prompt file from the organisation that built the system;
@@ -56,4 +56,11 @@ self-reported, and reproducible only by that organisation).
   orient / dig / disconfirm budget shares, the leads and the follow-up wave, the study fields
   (`design`, `basis`, `role`) and the citation-graph views of `paper_search.py`. No evaluation
   run has measured them yet.
+- The 3.0 additions are this skill's own design values as well, made to carry market, company,
+  management and policy research: the figure reading (`value`, `metric`, `scope`, `period`,
+  `status`, `originator`), the number trace by significant digits, the calc ledger, the
+  originator cluster, the four frames, and the data route. The data route's request and
+  response formats were checked against the providers' own documentation (the EDINET API
+  version 2 specification, the e-Stat API 3.0 manual) and, for the keyless providers, against
+  live answers on 2026-12-21. No evaluation run has measured them yet.
 - Before adding a source, resolve its DOI or arXiv ID and confirm the title and first author.

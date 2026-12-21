@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""screen_claims.py - compare every report sentence with its cited quotes (research-team 2.1).
+"""screen_claims.py - compare every report sentence with its cited quotes (research-team 3.0).
 
 Used in research-team Step 5.1 (--write, before the screeners start) and Step 5.2 (--apply,
 after every screener has written screen/labels_{k}.json). Standard library only, no network.
@@ -8,12 +8,14 @@ Examples:
     python screen_claims.py --run-dir research/20261024-topic --write
     python screen_claims.py --run-dir research/20261024-topic --apply
 
---write: every sentence of report.md under "## Answer", "## Findings", "## Beyond the
-question" and "## Disagreements and limits" becomes {"sid", "section", "sentence", "evidence":
+--write: every sentence of report.md under "## Answer", "## Findings", "## Terms", "## Beyond
+the question" and "## Disagreements and limits" becomes {"sid", "section", "sentence", "evidence":
 [{"id", "claim", "quote", "context"}]} in screen/batch_{k}.json, 40 sentences per file.
 "context" is the quote with up to 400 characters of the cached page around it, the abstract
 of a paper item, or the quote alone. A study item also carries "study", the digest's line on
-its design, basis and the role of the quoted passage. Earlier screen/ files and screen.json are removed first.
+its design, basis and the role of the quoted passage; a figure item carries "figure", the
+line on its value, metric, scope, period, status and originator; a sentence that cites a
+calc carries "calc", the ledger lines. Earlier screen/ files and screen.json are removed first.
 --apply: reads screen/batch_*.json and screen/labels_*.json ({"sid", "label", "reason"}, label
 one of ok, drift, uncited_fact, own, own_cited) and writes screen.json {"counts", "priority",
 "fix"}. "priority" holds the drift, uncited_fact and own_cited sentences, which
@@ -34,11 +36,12 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import report_check as rc  # noqa: E402
 import select_claims as sc  # noqa: E402
-from collector_item import study_line  # noqa: E402
+from collector_item import figure_line, study_line  # noqa: E402
 
 SECTIONS = (
     "## Answer",
     "## Findings",
+    "## Terms",
     "## Beyond the question",
     "## Disagreements and limits",
 )
@@ -48,9 +51,9 @@ FIX = ("uncited_fact", "own_cited")
 BATCH_SIZE = 40
 
 
-def evidence_of(run_dir, sentence, evidence):
+def evidence_of(run_dir, sentence, evidence, calcs=None):
     out = []
-    for i in dict.fromkeys(rc.marker_ids(sentence)):
+    for i in rc.evidence_ids_of(sentence, calcs or {}):
         e = evidence.get(i)
         if e is None:
             continue
@@ -64,6 +67,8 @@ def evidence_of(run_dir, sentence, evidence):
         )
         if study_line(e):
             out[-1]["study"] = study_line(e)[len("Study: ") :]
+        if figure_line(e):
+            out[-1]["figure"] = figure_line(e)[len("Figure: ") :]
     return out
 
 
@@ -74,15 +79,19 @@ def write(run_dir):
         e["id"]: e for e in rc.read_jsonl(os.path.join(run_dir, "evidence.jsonl"))
     }
     picked = [(sec, s) for sec, s in rc.report_sentences(report) if sec in SECTIONS]
+    calcs = rc.load_calcs(run_dir)
     rows = [
         {
             "sid": f"S{n}",
             "section": sec[3:],
             "sentence": s,
-            "evidence": evidence_of(run_dir, s, evidence),
+            "evidence": evidence_of(run_dir, s, evidence, calcs),
         }
         for n, (sec, s) in enumerate(picked, 1)
     ]
+    for row in rows:
+        if sc.claim_calcs(row["sentence"], calcs):
+            row["calc"] = sc.claim_calcs(row["sentence"], calcs)
     screen_dir = os.path.join(run_dir, "screen")
     os.makedirs(screen_dir, exist_ok=True)
     # a rerun must not leave the batches, labels or result of an earlier report behind

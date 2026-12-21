@@ -13,7 +13,9 @@ PDFs are cached through pypdf when it is installed. Pages whose text cannot be t
 back with a status and no file; find another copy or another source for those
 (research-collector.md).
 
-Output: {RUN_DIR}/pages/{first 16 hex of the URL's SHA1}.txt and {RUN_DIR}/pages/index.json
+Output: {RUN_DIR}/pages/{first 16 hex of the URL's SHA1}.txt and {RUN_DIR}/pages/index.json.
+Each URL that could not be cached adds one line to {RUN_DIR}/pages/fetch_log.jsonl, from which
+report_check.py lists the sources the run did not reach.
 The body is wrapped at about 200 characters. The wrapping belongs to the cache alone; the
 original text keeps its own line breaks.
 
@@ -330,6 +332,24 @@ def update_index(run_dir, results=None):
     return index_path
 
 
+def log_failures(run_dir, failed):
+    """Append the URLs that could not be cached to pages/fetch_log.jsonl, one line each."""
+    if not failed:
+        return
+    os.makedirs(os.path.join(run_dir, "pages"), exist_ok=True)
+    with open(
+        os.path.join(run_dir, "pages", "fetch_log.jsonl"), "a", encoding="utf-8"
+    ) as f:
+        for r in failed:
+            f.write(
+                json.dumps(
+                    {"url": r["url"], "status": r["status"], "detail": r["detail"]},
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+
+
 def is_local_target(u):
     """A file:// URL or an existing local path routes to ingest_one; everything else fetches."""
     return u.startswith("file://") or os.path.exists(u)
@@ -393,6 +413,11 @@ def main():
     failed = [
         r for r in results if r["status"] not in ("fetched", "cached", "ingested")
     ]
+    try:
+        log_failures(args.run_dir, failed)
+    except OSError as e:
+        print(f"error: cannot write fetch_log.jsonl: {e}", file=sys.stderr)
+        return 2
     if args.json:
         print(
             json.dumps(

@@ -1,6 +1,6 @@
 # Brief: {topic}
 
-As of {YYYY-MM-DD}. Tier: {STANDARD | DEEP}. Request language: {ISO 639-1 code}.
+As of {YYYY-MM-DD}. Tier: {STANDARD | DEEP}. Request language: {ISO 639-1 code}. Frames: {market, company, management, policy: the ones picked, separated by commas | none}.
 
 ## Decision
 
@@ -22,10 +22,17 @@ As of {YYYY-MM-DD}. Tier: {STANDARD | DEEP}. Request language: {ISO 639-1 code}.
 (people, organisations, products, datasets, rule numbers). One line; the collectors search with
 these.}
 
+## Entities
+
+- {Organisation as the request names it}: {registered name}; {identifier from `data_search.py
+  entity`: EDINET code, securities code, corporate number, or CIK | not in the lookup,
+  {country}}
+- {or: none}
+
 ## Territory
 
 What surrounds the request. Under each lens, what is there, then `SQn`, `breadth` or
-`out: {reason}`.
+`out: {reason}`. After the six lenses, one line per Coverage line of each picked frame.
 
 - Upstream (what causes or constrains it): ...
 - Downstream (what the decision sets in motion): ...
@@ -33,10 +40,11 @@ What surrounds the request. Under each lens, what is there, then `SQn`, `breadth
 - The same problem under another name or in a neighbouring field: ...
 - Other parties (who is affected, who disagrees, who has done this before): ...
 - Change (what moved in the last 12 months, what is scheduled): ...
+- {frame}: {Coverage line}: ...
 
 ## Sub-questions
 
-- SQ1: {a condition the decision turns on}? Source: {web | web + academic}
+- SQ1: {a condition the decision turns on}? Source: {web | web + academic | web + data}
 - SQ2: ...
 - SQn: [breadth] {the territory lines marked `breadth`}? Source: web
 
@@ -51,5 +59,5 @@ What surrounds the request. Under each lens, what is there, then `SQn`, `breadth
 
 ## Notes
 
-{Defaults adopted, plan agreement, the follow-ups launched and the leads they came from, limits
-found during the run.}
+{Defaults adopted, plan agreement, the follow-ups launched and the leads they came from, the
+data providers that were unavailable, limits found during the run.}

@@ -19,7 +19,12 @@ The batch is a list of `{"cid", "sentence", "evidence": [{"id", "quote", "url", 
 "context"}]}`. `page` is the cached text under `{RUN}`, the abstract file for a paper item, or
 null for a URL the run never cached. `context` is the quote with up to 400 characters of the
 cached page around it, the paper's abstract, or the quote alone when the run has no page. A
-paper item with an open-access copy also carries `fulltext`, its URL.
+paper item with an open-access copy also carries `fulltext`, its URL. An item that quotes a
+figure carries `figure`: its value, what it measures, its scope, its period, its status
+(actual, estimate, forecast or target) and its originator, as the collector read them. A
+claim that cites a calculation carries `calc`: the ledger lines a script computed from the
+items' values. A `page` whose first lines carry `# data:` is an API's answer written one data
+point per line; read the line and its neighbours as you would read a table.
 
 ## Per claim: read the context and run one opposing search
 
@@ -42,10 +47,19 @@ paper item with an open-access copy also carries `fulltext`, its URL.
 
    When the abstract does not settle one of these and the verdict turns on it, cache
    `fulltext` (else `url`) with `fetch_page.py` once and Grep the text for it.
-3. **Search once for opposing evidence**, for every claim: the negation of the sentence or the
+3. **Read the figure, when the sentence states one.** Establish from the source itself, not
+   from the `figure` line: what the number measures and at what level, what it covers, the
+   period, whether it is a count, an estimate, a forecast or a target, and which body
+   produced it. Grep the page for the definition, the note under the table or the method
+   paragraph when the context does not carry them. For a `calc` line, check that each input
+   is the value its source prints, that the inputs measure the same thing over the periods
+   the sentence names, and that the operation is the one the sentence describes; the
+   arithmetic itself is the script's.
+4. **Search once for opposing evidence**, for every claim: the negation of the sentence or the
    strongest competing figure, in the language the best sources are written in. For a study,
    search for a failed replication, a correction or a later study that overtakes it.
-4. **Judge** the sentence as written, every part of it: the number, its unit and period, the
+   For a figure, search for the same quantity from another body or a later release.
+5. **Judge** the sentence as written, every part of it: the number, its unit and period, the
    subject, the scope words ("most", "all", "since 2020"), and any causal or comparative wording.
 
 | Verdict | When |
@@ -68,6 +82,19 @@ A sentence on a study is `partial` when it claims more than the study carries:
   concept for the narrower measure the study used ("productivity" for "self-reported hours").
 
 It is `contradicted` when the direction of the result is reversed.
+
+A sentence on a figure is `partial` when it:
+
+- states a forecast, a target or an estimate as something counted, or without its originator;
+- changes what is measured, the scope or the period from what the source states;
+- gives a share without the market it is a share of, or a self-claimed rank as a fact;
+- compares or joins figures whose definitions differ without saying so;
+- rests on a `calc` whose inputs do not measure the same thing, or whose periods are not the
+  ones the sentence names.
+
+It is `unsupported` when the number is in none of the cited passages and no `calc` line gives
+it, and `contradicted` when the source or a later release of the same body prints a different
+value for the same quantity and period.
 
 A case between two verdicts takes the less favourable one.
 

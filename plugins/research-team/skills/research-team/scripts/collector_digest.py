@@ -1,12 +1,13 @@
 """collector_digest.py - the digests/SQ{n}.md files that check.py writes for the writer.
 
 Each passing or warn item is printed with its quote inside a stretch of the
-cached page, the study line of a study item, and the abstract of a paper once per paper.
+cached page, the study line of a study item, the figure line of a figure item, and the
+abstract of a paper once per paper.
 """
 
 import os
 
-from collector_item import context_of, page_text, study_line
+from collector_item import context_of, figure_line, page_text, study_line
 from collector_lint import paper_record
 
 
@@ -27,6 +28,8 @@ def write_digest(run_dir, sq, items):
         ]
         if study_line(it):
             lines += [study_line(it), ""]
+        if figure_line(it):
+            lines += [figure_line(it), ""]
         lines += ["> " + (context_of(text, it["quote"]) if text else it["quote"]), ""]
         if it.get(
             "paper"

@@ -20,7 +20,10 @@ The batch is a list of `{"sid", "section", "sentence", "evidence": [{"id", "clai
 `claim` is the collector's summary of the passage; judge against `quote` and `context`, which
 are the source's words. An item that quotes a study also carries `study`: its design, its
 basis (who or what was studied, how many, the measure, the comparison) and the role of the
-quoted passage within the study.
+quoted passage within the study. An item that quotes a figure carries `figure`: its value, what
+it measures, its scope, its period, its status (actual, estimate, forecast or target) and its
+originator. A sentence that cites a calculation carries `calc`: the ledger lines, each with
+the operation, the inputs and the result a script computed.
 
 ## Per sentence
 
@@ -40,7 +43,8 @@ Answer these in order; the first answer that ends in a label decides it.
    - the hedges and conditions the source states ("may", "up to", "in summarisation");
    - any causal or comparative wording;
    - for an item with `study`, whether the sentence claims more than the study can carry
-     (below).
+     (below);
+   - for an item with `figure`, whether the sentence keeps what the figure measures (below).
 
 A sentence that drops a hedge or condition the source states is `drift`, as is one that joins
 figures from different studies or conditions into one range. Wording that differs from the
@@ -62,6 +66,27 @@ A quote can sit in the page word for word while the sentence still misreads the 
   reverses the direction of the comparison.
 
 When the `study` line says the reading is not recorded, judge the same points from `context`.
+
+## A sentence on a figure
+
+A number can sit in the page digit for digit while the sentence says it measures something
+else. With a `figure` line, the sentence is `drift` when it:
+
+- states a `forecast` or a `target` as something that happened, or drops the body that made
+  the forecast;
+- states an `estimate` as a count, or without the body that estimated it;
+- changes what is measured: retail sales for shipments, the market for one segment, the group
+  for the parent, respondents who said yes for firms that do it;
+- drops or changes the scope or the period: another geography, another year, a fiscal year
+  read as a calendar year;
+- gives a share without the market it is a share of, or a rank the company claims as a fact
+  about the market;
+- compares or joins figures whose metric, scope or period differ without saying what differs;
+- states a derived number (a growth rate, a share, a sum, a conversion) that no quote prints
+  and no `calc` line gives. With a `calc` line, check that the sentence's number is the
+  line's result, rounded at most, and that the operation is the one the sentence describes.
+
+A number rounded as the sentence says ("about", "roughly", fewer digits) is `ok`.
 
 ## Output
 

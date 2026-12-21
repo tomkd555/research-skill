@@ -2,16 +2,16 @@
 
 The splitter and the marker patterns that report_check.py and select_claims.py share. A
 sentence is a run of a paragraph up to its stop, a list item or a table row; a marker is
-[E3] or [E3, E5].
+[E3], [E3, E5] or, for a calc.py result, [K1] or [E3, K1].
 """
 
 import re
 
-MARKER = r"\[E\d+(?:\s*,\s*E\d+)*\]"
+MARKER = r"\[[EK]\d+(?:\s*,\s*[EK]\d+)*\]"
 MARKER_RE = re.compile(MARKER)
 TRAIL_RE = re.compile(r"(?:\s*" + MARKER + r")+")
 # closing quotes and brackets after the stop belong to the sentence they close
-END_RE = re.compile(r"[.?!。][\"'”’)\]]*(?=\s|$|\[E\d)")
+END_RE = re.compile(r"[.?!。][\"'”’)\]]*(?=\s|$|\[[EK]\d)")
 TABLE_SEP_RE = re.compile(r"^\s*\|[\s:|-]+$")
 ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 ORDERED_RE = re.compile(r"^\s*(\d+)[.)]\s+")
@@ -45,6 +45,36 @@ ABBREVIATIONS = {
     "dec",
 }
 INITIALS_RE = re.compile(r"^(?:[A-Za-z]\.)*[A-Z]$")  # U.S, J
+
+
+def marker_ids(text):
+    """The evidence ids of the markers in a text, in order."""
+    return [i for m in MARKER_RE.findall(text) for i in re.findall(r"E\d+", m)]
+
+
+def calc_ids(text):
+    """The calc ids of the markers in a text, in order."""
+    return [i for m in MARKER_RE.findall(text) for i in re.findall(r"K\d+", m)]
+
+
+def calc_inputs(cid, calcs, seen=None):
+    """The evidence ids a calc rests on, through any calc it takes as an input."""
+    seen = set() if seen is None else seen
+    out = []
+    if cid in seen or cid not in calcs:
+        return out
+    seen.add(cid)
+    for i in calcs[cid].get("inputs", []):
+        out += calc_inputs(i, calcs, seen) if i.startswith("K") else [i]
+    return out
+
+
+def evidence_ids_of(text, calcs):
+    """The evidence ids a text cites, directly or through its calc markers, without repeats."""
+    ids = marker_ids(text)
+    for cid in calc_ids(text):
+        ids += calc_inputs(cid, calcs)
+    return list(dict.fromkeys(ids))
 
 
 def is_abbreviation(text, i):

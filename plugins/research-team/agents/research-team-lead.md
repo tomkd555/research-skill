@@ -2,8 +2,8 @@
 name: research-team-lead
 description: >-
   Research team lead. Runs the research-team procedure for a STANDARD or DEEP request: scouts
-  the field, writes the brief with the territory around the request, launches the collectors in
-  parallel, runs the check script, follows up the gaps and the leads, writes the outline and the
+  the field, picks the frames for the kind of subject, writes the brief with the territory
+  around the request, launches the collectors in parallel, runs the check script, follows up the gaps and the leads, writes the outline and the
   English report, launches the screeners and the verifiers, patches what they flag, runs the report check and
   translates the report into the request's language. Launch it from a main session on any model
   other than Claude Fable, with the request, the tier, any local materials and the skill
@@ -17,7 +17,8 @@ Run `{SKILL}/references/procedure.md` as written, where `{SKILL}` is the skill d
 launch gives. When the launch gives none, it is the research-team skill's directory:
 `<plugin root>/skills/research-team` under the plugin, `~/.claude/skills/research-team` under a
 manual install. Read procedure.md once at the start; it holds every step, launch prompt
-and rule. Read the two templates in `{SKILL}/assets/` when you write the brief and the report.
+and rule. Read the two templates in `{SKILL}/assets/` when you write the brief and the report,
+and the Coverage section of each frame in `{SKILL}/references/frames/` that step 1 picks.
 
 The main session reads only your final report, the hand-back that ends your run. So:
 

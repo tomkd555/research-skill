@@ -7,7 +7,9 @@ Example:
     python select_claims.py --run-dir research/20261024-topic --cap 10
 
 Candidates are the sentences (a list item or a table row is one sentence) of report.md that
-carry a marker. Evidence ids missing from evidence.jsonl or with check status fail are dropped;
+carry a marker; a calc marker [K1] stands for the evidence items the calc rests on, and the
+claim carries the calc's ledger line under "calc". Evidence ids missing from evidence.jsonl or
+with check status fail are dropped;
 a sentence left with no evidence is skipped and printed. Order: the sentences that match a
 "priority" sentence of screen.json (when it exists; markers removed, difflib ratio 0.8 or
 more), then sentences under "## Answer", then sentences that cite a study item (paper, doi or
@@ -17,7 +19,8 @@ its evidence quotes, urls and page paths ("page" is a cached page, or abstracts/
 a paper item whose abstract is in collect/papers_{sq}.json, else null) and its context (the
 paper's abstract, else the quote with up to 400 characters of the cached page around it, else
 the quote; screen_claims.py builds its batches the same way). A paper item whose db record has
-an open-access copy also carries "fulltext", its URL. Removes the batches and
+an open-access copy also carries "fulltext", its URL; a figure item carries "figure", the
+line on its value, metric, scope, period, status and originator. Removes the batches and
 verdicts of an earlier run, verdicts.json included. Prints the batch paths and the number of
 candidates the cap dropped.
 
@@ -35,42 +38,19 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import citation_verifier as cv  # noqa: E402
 import report_check as rc  # noqa: E402
-from collector_item import context_of, is_study, page_text  # noqa: E402
+from collector_item import (  # noqa: E402
+    evidence_context,
+    figure_line,
+    is_study,
+    paper_abstract,
+    paper_db_record,
+)
 from sentence_split import MARKER  # noqa: E402
 
 BATCH_SIZE = 5
 SIMILAR = (
     0.8  # difflib ratio at which a report sentence counts as a screen priority sentence
 )
-
-
-def paper_db_record(run_dir, e):
-    """The record of a paper item in its collector db, or None."""
-    if not e.get("paper") or not e.get("sq"):
-        return None
-    try:
-        with open(
-            os.path.join(run_dir, "collect", f"papers_{e['sq']}.json"), encoding="utf-8"
-        ) as f:
-            for rec in json.load(f).get("papers", []):
-                if rec.get("id") == e["paper"]:
-                    return rec
-    except (OSError, ValueError, AttributeError):
-        pass
-    return None
-
-
-def paper_abstract(run_dir, e):
-    """The abstract of a paper item from its collector db, or None."""
-    return (paper_db_record(run_dir, e) or {}).get("abstract") or None
-
-
-def evidence_context(run_dir, e):
-    """A paper item's abstract, else the quote with the cached page around it, else the quote."""
-    if e.get("paper"):
-        return paper_abstract(run_dir, e) or e["quote"]
-    text = page_text(run_dir, e["url"])
-    return context_of(text, e["quote"]) if text else e["quote"]
 
 
 def plain(sentence):
@@ -93,11 +73,11 @@ def flagged(sentence, priority):
     return any(difflib.SequenceMatcher(None, p, q).ratio() >= SIMILAR for q in priority)
 
 
-def cited_sentences(report, evidence):
+def cited_sentences(report, evidence, calcs=None):
     """The report sentences that carry a marker of a usable item, and those that do not."""
     cited, skipped = [], []
     for sec, s in rc.report_sentences(report):
-        ids = list(dict.fromkeys(rc.marker_ids(s)))
+        ids = rc.evidence_ids_of(s, calcs or {})
         if not ids:
             continue
         # a missing or failed item is a dangling marker that report_check rejects later
@@ -121,6 +101,8 @@ def order_candidates(cited, evidence, priority):
     study = [
         s for s in rest if any(is_study(evidence.get(i, {})) for i in rc.marker_ids(s))
     ]
+    # a derived number is checked before a number the source prints
+    study += [s for s in rest if s not in study and rc.calc_ids(s)]
     rest = [s for s in rest if s not in study]
     ordered = (
         first
@@ -132,10 +114,15 @@ def order_candidates(cited, evidence, priority):
     return first, ordered
 
 
-def claim_evidence(run_dir, sentence, evidence):
+def claim_calcs(sentence, calcs):
+    """The ledger lines of the calcs a sentence cites."""
+    return [calcs[k]["text"] for k in rc.calc_ids(sentence) if k in calcs]
+
+
+def claim_evidence(run_dir, sentence, evidence, calcs=None):
     """The evidence entries of one claim: quote, url, page path and context per usable item."""
     ev = []
-    for i in dict.fromkeys(rc.marker_ids(sentence)):
+    for i in rc.evidence_ids_of(sentence, calcs or {}):
         e = evidence.get(i)
         if e is None or (e.get("check") or {}).get("status") == "fail":
             continue
@@ -161,7 +148,20 @@ def claim_evidence(run_dir, sentence, evidence):
         fulltext = (paper_db_record(run_dir, e) or {}).get("oa_url")
         if fulltext:
             ev[-1]["fulltext"] = fulltext
+        if figure_line(e):
+            ev[-1]["figure"] = figure_line(e)[len("Figure: ") :]
     return ev
+
+
+def build_claim(run_dir, n, sentence, evidence, calcs):
+    claim = {
+        "cid": f"C{n}",
+        "sentence": sentence,
+        "evidence": claim_evidence(run_dir, sentence, evidence, calcs),
+    }
+    if claim_calcs(sentence, calcs):
+        claim["calc"] = claim_calcs(sentence, calcs)
+    return claim
 
 
 def write_batches(run_dir, claims):
@@ -204,17 +204,14 @@ def main():
             for e in rc.read_jsonl(os.path.join(args.run_dir, "evidence.jsonl"))
         }
 
-        cited, skipped = cited_sentences(report, evidence)
+        calcs = rc.load_calcs(args.run_dir)
+        cited, skipped = cited_sentences(report, evidence, calcs)
         priority = screen_priority(args.run_dir)
         first, ordered = order_candidates(cited, evidence, priority)
         chosen = ordered[: max(args.cap, 0)]
 
         claims = [
-            {
-                "cid": f"C{n}",
-                "sentence": s,
-                "evidence": claim_evidence(args.run_dir, s, evidence),
-            }
+            build_claim(args.run_dir, n, s, evidence, calcs)
             for n, s in enumerate(chosen, 1)
         ]
         paths = write_batches(args.run_dir, claims)

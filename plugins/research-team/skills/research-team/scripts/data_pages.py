@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 
 from citation_verifier import cache_name
-from fetch_page import _atomic_write
+from fetch_page import _atomic_write, wrap_text
 
 USER_AGENT = "research-team-data/3.0 (stdlib urllib; research-team skill)"
 TIMEOUT = 60
@@ -122,13 +122,13 @@ def one_line(text):
 def write_page(run_dir, url, provider, title, lines, view=None):
     """Write a data page under the cache name of `url`. Returns its path."""
     path = os.path.join(run_dir, "pages", cache_name(url))
-    body = "\n".join(one_line(l) for l in lines)
+    body = "\n".join(wrap_text(one_line(l)).replace("\n", "\n  ") for l in lines)
     header = (
         f"# url: {url}\n# accessed: {datetime.date.today().isoformat()}\n"
         f"# chars: {len(body)}\n# data: {provider}\n# title: {one_line(title)}\n"
         + (f"# view: {view}\n" if view else "")
-        + "# One data point per line, written by data_search.py from the API's answer. "
-        "Quote one whole line or a part of it.\n\n"
+        + "# One data point per line, written by data_search.py from the API's answer; "
+        "a long one continues on indented lines. Quote one whole data point or a part of it.\n\n"
     )
     _atomic_write(path, header + body + "\n")
     return path

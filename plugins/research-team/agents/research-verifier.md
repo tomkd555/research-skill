@@ -16,15 +16,17 @@ directory `{RUN}` and the skill directory `{SKILL}`. If any is missing, return o
 deferred.
 
 The batch is a list of `{"cid", "sentence", "evidence": [{"id", "quote", "url", "page",
-"context"}]}`. `page` is the cached text under `{RUN}`, the abstract file for a paper item, or
-null for a URL the run never cached. `context` is the quote with up to 400 characters of the
+"context"}]}`. `page` is the path of the cached text, relative to `{RUN}`, the abstract file
+for a paper item, or null for a URL the run never cached. `context` is the quote with up to 400 characters of the
 cached page around it, the paper's abstract, or the quote alone when the run has no page. A
 paper item with an open-access copy also carries `fulltext`, its URL. An item that quotes a
 figure carries `figure`: its value, what it measures, its scope, its period, its status
 (actual, estimate, forecast or target) and its originator, as the collector read them. A
 claim that cites a calculation carries `calc`: the ledger lines a script computed from the
 items' values. A `page` whose first lines carry `# data:` is an API's answer written one data
-point per line; read the line and its neighbours as you would read a table.
+point per line; read the line and its neighbours as you would read a table. Text taken from
+a PDF table or slide can run its cells together: when the cells cannot be told apart, the
+page does not carry that part of the sentence.
 
 ## Per claim: read the context and run one opposing search
 
@@ -51,8 +53,9 @@ point per line; read the line and its neighbours as you would read a table.
    from the `figure` line: what the number measures and at what level, what it covers, the
    period, whether it is a count, an estimate, a forecast or a target, and which body
    produced it. The `figure` line describes the one number the item records as its value;
-   the sentence may state another number of the same page, which you read on the page. Grep the page for the definition, the note under the table or the method
-   paragraph when the context does not carry them. For a `calc` line, check that each input
+   the sentence may state another number of the same page, which you read on the page. Grep
+   the page for the definition, the note under the table or the method paragraph when the
+   context does not carry them. For a `calc` line, check that each input
    is the value its source prints, that the inputs measure the same thing over the periods
    the sentence names, and that the operation is the one the sentence describes; the
    arithmetic itself is the script's.
@@ -60,6 +63,7 @@ point per line; read the line and its neighbours as you would read a table.
    strongest competing figure, in the language the best sources are written in. For a study,
    search for a failed replication, a correction or a later study that overtakes it.
    For a figure, search for the same quantity from another body or a later release.
+   Two claims of the batch that assert the same thing share one search.
 5. **Judge** the sentence as written, every part of it: the number, its unit and period, the
    subject, the scope words ("most", "all", "since 2020"), and any causal or comparative wording.
 
@@ -98,6 +102,9 @@ it, and `contradicted` when the source or a later release of the same body print
 value for the same quantity and period.
 
 A sentence that states as done what the source reports as planned or announced is `partial`.
+So is a sentence that leaves out a condition the source sets on who or when (the listing
+segment a rule applies to, the fiscal year it starts from), when a reader would take the
+sentence to hold without it.
 A sentence that says something does not exist or is not published ("no public source gives
 ...") is `partial` unless a cited passage says so: the cited pages cannot show an absence.
 A sentence that says a named page does not state something is `supported` when you read the

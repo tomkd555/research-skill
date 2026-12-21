@@ -1,9 +1,9 @@
-"""data_japan.py - the Japanese providers of data_search.py.
+"""data_japan.py - the Japanese providers of data_search.py that need a key.
 
-egov (e-Gov law API: the text and amendment status of a law, no key), edinet (EDINET API
-version 2: the XBRL facts of a filing as the API's CSV conversion, EDINET_API_KEY) and estat
-(e-Stat API 3.0, ESTAT_APP_ID). The key travels in the request only; the URL a page is cached
-and cited under carries none.
+edinet (EDINET API version 2: the XBRL facts of a filing as the API's CSV conversion,
+EDINET_API_KEY) and estat (e-Stat API 3.0, ESTAT_APP_ID). The key travels in the request
+only; the URL a page is cached and cited under carries none. The e-Gov law API, which needs
+no key, is in data_egov.py.
 """
 
 import calendar
@@ -29,7 +29,6 @@ from data_pages import (
     text_of,
 )
 
-EGOV = "https://laws.e-gov.go.jp/api/2"
 EDINET = "https://api.edinet-fsa.go.jp/api/v2"
 ESTAT = "https://api.e-stat.go.jp/rest/3.0/app/json"
 EDINET_CODELIST = (
@@ -37,152 +36,6 @@ EDINET_CODELIST = (
 )
 NUMERIC_RE = re.compile(r"^-?\d+(\.\d+)?$")
 TEXT_MAX = 300  # a longer value is a text block of the filing, left to the web route
-
-
-# ---------------------------------------------------------------- e-Gov
-
-
-def law_row(entry):
-    info, rev = entry.get("law_info") or {}, entry.get("revision_info") or {}
-    return " | ".join(
-        [
-            f"law id {info.get('law_id')}",
-            str(rev.get("law_title")),
-            str(info.get("law_num")),
-            f"promulgated {info.get('promulgation_date')}",
-            f"last amendment in force {rev.get('amendment_enforcement_date')}",
-            f"status {rev.get('current_revision_status')}",
-            f"repeal {rev.get('repeal_status')}",
-        ]
-    )
-
-
-def node_text(node):
-    """The text under a node of the law tree, ruby readings dropped."""
-    if isinstance(node, str):
-        return node
-    if not isinstance(node, dict) or node.get("tag") == "Rt":
-        return ""
-    return "".join(node_text(c) for c in node.get("children") or [])
-
-
-def child(node, tag):
-    for c in node.get("children") or []:
-        if isinstance(c, dict) and c.get("tag") == tag:
-            return c
-    return None
-
-
-def children(node, tag):
-    return [
-        c
-        for c in node.get("children") or []
-        if isinstance(c, dict) and c.get("tag") == tag
-    ]
-
-
-def item_lines(node, prefix, level=0):
-    """One line per item of a paragraph, its sub-items on lines of their own."""
-    tag = "Item" if level == 0 else f"Subitem{level}"
-    out = []
-    for it in children(node, tag):
-        title = one_line(node_text(child(it, f"{tag}Title") or ""))
-        sentence = one_line(node_text(child(it, f"{tag}Sentence") or ""))
-        here = f"{prefix} {title}".strip()
-        if sentence:
-            out.append(f"{here}: {sentence}")
-        out += item_lines(it, here, level + 1)
-    return out
-
-
-def paragraph_lines(par, prefix):
-    num = (par.get("attr") or {}).get("Num") or "1"
-    here = f"{prefix} 第{num}項"
-    sentence = one_line(node_text(child(par, "ParagraphSentence") or ""))
-    out = [f"{here}: {sentence}"] if sentence else []
-    return out + item_lines(par, here)
-
-
-def law_lines(node, prefix):
-    """The lines of the provisions under a node: one per paragraph and per item."""
-    out = []
-    for c in node.get("children") or []:
-        if not isinstance(c, dict):
-            continue
-        tag = c.get("tag")
-        if tag == "TOC":
-            continue
-        if tag == "SupplProvision":
-            amend = (c.get("attr") or {}).get("AmendLawNum")
-            out += law_lines(c, f"{prefix} 附則" + (f"({amend})" if amend else ""))
-        elif tag == "Article":
-            title = one_line(node_text(child(c, "ArticleTitle") or ""))
-            caption = one_line(node_text(child(c, "ArticleCaption") or ""))
-            here = f"{prefix} {title}{caption}"
-            for par in children(c, "Paragraph"):
-                out += paragraph_lines(par, here)
-        elif tag == "Paragraph":
-            out += paragraph_lines(c, prefix)
-        else:
-            out += law_lines(c, prefix)
-    return out
-
-
-def egov_law(args):
-    url = f"{EGOV}/law_data/{urllib.parse.quote(args.law)}?law_full_text_format=json"
-    data = get_json(url)
-    info, rev = data.get("law_info") or {}, data.get("revision_info") or {}
-    title = rev.get("law_title") or args.law
-    if not data.get("law_full_text"):
-        raise DataError(f"e-Gov returned no text for {args.law!r}")
-    head = (
-        f"{title} | 法令番号 {info.get('law_num')} | 公布 {info.get('promulgation_date')} | "
-        f"最終改正施行 {rev.get('amendment_enforcement_date')} "
-        f"({rev.get('amendment_law_title')} {rev.get('amendment_law_num')}) | "
-        f"status {rev.get('current_revision_status')} | repeal {rev.get('repeal_status')}"
-    )
-    date = str(
-        rev.get("amendment_enforcement_date")
-        or info.get("promulgation_date")
-        or "unknown"
-    )
-    item = {
-        "title": f"{title} ({info.get('law_num')})",
-        "publisher": "e-Gov 法令検索 (デジタル庁)",
-        "date": date,
-        "grade": "A",
-        "cluster": "laws.e-gov.go.jp",
-        "kind": "fact",
-    }
-    lines = [head] + law_lines(data["law_full_text"], title)
-    points = [{"line": line, "item": item} for line in lines]
-    view = f"https://laws.e-gov.go.jp/law/{info.get('law_id')}"
-    return url, present(args, args.run_dir, url, "egov", title, points, view)
-
-
-def egov(args, today):
-    if args.law:
-        return egov_law(args)
-    if args.search:
-        url = f"{EGOV}/laws?law_title={urllib.parse.quote(args.search)}&limit=20"
-        data = get_json(url)
-        for entry in data.get("laws") or []:
-            print(law_row(entry))
-        count = data.get("total_count", 0)
-    elif args.keyword:
-        url = f"{EGOV}/keyword?keyword={urllib.parse.quote(args.keyword)}&limit=10"
-        data = get_json(url)
-        for entry in data.get("items") or []:
-            print(law_row(entry))
-            for s in (entry.get("sentences") or [])[:3]:
-                print("    " + re.sub(r"</?span>", "", str(s.get("text", ""))))
-        count = data.get("total_count", 0)
-    else:
-        raise DataError("egov takes --search TITLE, --keyword WORD or --law ID")
-    if not count:
-        raise DataError("no law matches")
-    print(f"{count} laws match; --law LAW_ID caches the text of one")
-    return url, f"{count} laws"
 
 
 # ---------------------------------------------------------------- EDINET

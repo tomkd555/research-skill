@@ -13,7 +13,8 @@ import urllib.error
 import urllib.request
 
 from citation_verifier import cache_name
-from fetch_page import _atomic_write, wrap_text
+from fetch_page import _atomic_write
+from page_text import wrap_text
 
 USER_AGENT = "research-team-data/3.0 (stdlib urllib; research-team skill)"
 TIMEOUT = 60

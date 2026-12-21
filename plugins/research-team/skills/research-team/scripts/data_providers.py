@@ -9,6 +9,7 @@ import datetime
 import os
 import urllib.parse
 
+import data_egov
 import data_japan
 from data_pages import DataError, get_json, number_text, one_line, present
 
@@ -285,7 +286,7 @@ PROVIDERS = {
     "entity": entity,
     "edgar": edgar,
     "worldbank": worldbank,
-    "egov": data_japan.egov,
+    "egov": data_egov.egov,
     "edinet": data_japan.edinet,
     "estat": data_japan.estat,
 }

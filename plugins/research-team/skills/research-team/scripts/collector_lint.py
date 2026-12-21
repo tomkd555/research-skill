@@ -1,7 +1,8 @@
 """collector_lint.py - the lint of one collector item for check.py.
 
-The shape of an item (required fields, enums, dates, the study reading), the cached page or
-paper abstract its quote must match, and the --lint run over one collector file. No network.
+The shape of an item (required fields, enums, dates, the study reading, the figure reading),
+the cached page or paper abstract its quote must match, and the --lint run over one collector
+file. No network.
 """
 
 import json
@@ -11,7 +12,15 @@ import sys
 
 import citation_verifier as cv
 import paper_search as ps
-from collector_item import STUDY_ENUMS, has_reading, is_study, page_text
+from collector_item import (
+    FIGURE_STATUS,
+    FIGURE_TEXT,
+    STUDY_ENUMS,
+    has_reading,
+    is_figure,
+    is_study,
+    page_text,
+)
 
 REQUIRED = [
     "sq",
@@ -32,7 +41,8 @@ ENUMS = {
     "kind": ("fact", "figure", "estimate"),
 }
 DATE_RE = re.compile(r"^(\d{4}(-\d{2}(-\d{2})?)?|unknown)$")
-FILE_RE = re.compile(r"^SQ(\d+)_(web|academic)\.jsonl$")
+SOURCES = ("web", "academic", "data")
+FILE_RE = re.compile(r"^SQ(\d+)_(" + "|".join(SOURCES) + r")\.jsonl$")
 
 # the only differences a verbatim quote may carry: typographic quotes, dashes, soft hyphens,
 # zero-width characters and whitespace
@@ -131,6 +141,36 @@ def study_error(item):
     return None
 
 
+def figure_error(item):
+    """Reason when a figure item lacks its reading or its value is not in the quote, else None.
+
+    A figure item is one of kind figure or estimate that is not a study. Its value is the
+    number as the source prints it, so it must sit inside the quote.
+    """
+    value = item.get("value")
+    if value not in (None, "") and (
+        not isinstance(value, str)
+        or squeeze(value) not in squeeze(item.get("quote", ""))
+    ):
+        return (
+            "value must be one number with its unit, copied from inside the quote as the "
+            "source prints it (one figure per item; a passage with no number is kind fact)"
+        )
+    if not is_figure(item):
+        return None
+    for key in FIGURE_TEXT:
+        if not isinstance(item.get(key), str) or not item[key].strip():
+            return (
+                f"a figure item (kind figure or estimate) needs {key}: value, metric, scope, "
+                "period and originator are required"
+            )
+    if item.get("status") not in FIGURE_STATUS:
+        return f"a figure item needs status: one of {', '.join(FIGURE_STATUS)}"
+    if item["kind"] == "figure" and item["status"] in ("forecast", "target"):
+        return "a forecast or a target is kind estimate, not figure"
+    return None
+
+
 def bare_ids(item):
     """Strip the URL and scheme prefixes from doi and arxiv_id: the paper db and the resolvers
     take the bare id."""
@@ -201,13 +241,16 @@ def run_lint(run_dir, path):
     name = os.path.basename(path)
     bad_name = not FILE_RE.match(name)
     if bad_name:  # the merge skips such a file, so its items would be lost
-        print(f"file {name}: the name is outside SQn_web.jsonl / SQn_academic.jsonl")
+        print(
+            f"file {name}: the name is outside SQn_web.jsonl / SQn_academic.jsonl / "
+            "SQn_data.jsonl"
+        )
     for k, item, err in read_jsonl(path):
         count += 1
         if err is None:
             err, _ = lint_item(run_dir, item, dbs)
         if err is None:
-            err = file_sq_error(path, item) or study_error(item)
+            err = file_sq_error(path, item) or study_error(item) or figure_error(item)
         if err:
             failures += 1
             print(f"line {k}: {err}")

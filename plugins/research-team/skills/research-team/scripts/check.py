@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""check.py - lint collector files and merge them into evidence.jsonl (research-team 2.1).
+"""check.py - lint collector files and merge them into evidence.jsonl (research-team 3.0).
 
 Used in research-team Step 2 (collectors lint their own file) and Step 3.1 (the lead merges
 every collector file, assigns evidence ids and checks each item). Standard library only; the
@@ -14,7 +14,8 @@ Examples:
 
 Output (merge): evidence.jsonl (each item plus "id" and "check"), digests/SQ{n}.md (the passing
 and warn items, each quote with up to 400 characters of context from the cached page; a paper
-item with its abstract, printed once per paper; a study item with its "Study:" line) and
+item with its abstract, printed once per paper; a study item with its "Study:" line; a figure
+item with its "Figure:" line) and
 gaps.json ({"empty_sq": [...], "failed": [{"id", "reason"}]}). The stdout summary is capped at
 40 lines. --only SQ3 re-runs the merge for that sub-question: its old items are replaced, the
 new ones take ids after the current maximum, and every other item keeps its id.
@@ -24,16 +25,23 @@ digests of their sub-questions and prints one line per new id; every earlier id 
 item that failed in an earlier --append run is checked again under its id. It exits 1 when an
 added item fails.
 The merge sets each item's cluster: a paper's DOI or arXiv id, the account on a platform host
-when the collector left the URL's domain, any other collector value as it is.
+when the collector left the URL's domain, any other collector value as it is. Figure items
+that name the same originator then share one cluster, so a figure reprinted by several
+publishers counts as one independent source.
 A web or local quote passes when it appears verbatim in the page body; it may differ only in
 whitespace, typographic quotes, dashes, soft hyphens and zero-width characters.
 --lint prints one "N items, M failing" line to stderr; stdout holds the "line k:" failures and,
 for a misnamed file, one "file NAME:" line.
-A collect/SQ*_*.jsonl file whose name is not SQ{n}_web.jsonl or SQ{n}_academic.jsonl, and an
-item whose sq differs from its file name, are failures. --only is case-insensitive.
+A collect/SQ*_*.jsonl file whose name is not SQ{n}_web.jsonl, SQ{n}_academic.jsonl or
+SQ{n}_data.jsonl, and an item whose sq differs from its file name, are failures. --only is
+case-insensitive.
 A study item is one with paper, doi or arxiv_id set. --lint fails a study item that lacks
 design, basis or role (the collector's reading of the study); the merge and --append keep
 such an item and its digest entry says the reading is missing.
+A figure item is one of kind figure or estimate that is not a study. --lint fails a figure
+item that lacks value, metric, scope, period, status or originator, and any item whose value
+is not inside its quote; the merge and --append keep such an item, its digest entry says the
+reading is missing, and it stays out of facts.md.
 
 Exit codes: --lint 0 = clean / 1 = at least one failing item; merge 0 = done (items may have
 failed) / 2 = usage or I/O error
@@ -59,8 +67,10 @@ sys.path.insert(
 import citation_verifier as cv  # noqa: E402
 import triage_sources as ts  # noqa: E402
 from collector_digest import write_digest  # noqa: E402
+from collector_item import data_provider, has_figure_reading, is_figure  # noqa: E402
 from collector_lint import (  # noqa: E402
     FILE_RE,
+    SOURCES,
     file_sq_error,
     lint_item,
     read_jsonl,
@@ -94,13 +104,18 @@ def collector_files(run_dir, only):
         if not m:
             bad.append(os.path.basename(path))
         elif only is None or f"SQ{m.group(1)}" == only:
-            found.append((int(m.group(1)), m.group(2) != "web", path))
+            found.append((int(m.group(1)), SOURCES.index(m.group(2)), path))
     return [p for _, _, p in sorted(found)], sorted(bad)
+
+
+HOSTNAME = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+$")
 
 
 def item_cluster(item):
     """The item's independence cluster: a paper by its arXiv id or DOI; a cluster the collector
-    left at the URL's domain refined to the account on platform hosts; any other value kept."""
+    left at the URL's domain refined to the account on platform hosts; a bare host name
+    reduced to its registrable domain; any other value kept.
+    """
     arxiv = str(item.get("arxiv_id") or "").strip().lower()
     doi = str(item.get("doi") or "").strip().lower()
     if not arxiv and doi.startswith(
@@ -111,18 +126,103 @@ def item_cluster(item):
         return "arxiv:" + re.sub(r"v\d+$", "", arxiv)
     if doi:
         return "doi:" + doi
-    if isinstance(item.get("cluster"), str) and item[
-        "cluster"
-    ] == ts.registrable_domain(item["url"]):
+    cluster = item.get("cluster")
+    if not isinstance(cluster, str):
+        return cluster
+    if cluster == ts.registrable_domain(item["url"]):
         return ts.origin(item["url"])
-    return item.get("cluster")
+    host = re.sub(r"^https?://", "", cluster.strip().lower()).rstrip("/")
+    if HOSTNAME.match(host):  # "www.fsa.go.jp" and "fsa.go.jp" are one origin
+        return ts.origin("https://" + host)
+    return cluster
+
+
+CORPORATE_WORDS = re.compile(
+    r"\b(inc|incorporated|corp|corporation|co|company|ltd|limited|llc|plc|gmbh|ag|sa|kk|"
+    r"holdings|group)\b|株式会社|有限会社|合同会社|ホールディングス|グループ"
+)
+
+
+def originator_key(name):
+    """A name reduced to what identifies the organisation: case, spacing, punctuation and the
+    corporate form dropped."""
+    text = cv.normalize_text(str(name)).lower()
+    text = CORPORATE_WORDS.sub(" ", text)
+    return re.sub(r"[\W_]+", "", text)
+
+
+NO_ORIGINATOR = frozenset(("notstated", "unknown", "unnamed", "none", "na"))
+# A bracket beside an originator's name holds its other name or a remark on how it was read.
+NOT_A_NAME = re.compile(
+    r"\s*(reported|via|read|said|cited|quoted|as|per|from|according|based|in|for|the|its|"
+    r"self|see|not|an?)\b|.*\d",
+    re.I,
+)
+
+
+def originator_keys(name):
+    """The keys an originator answers to: its name up to the first comma, and each name given
+    in brackets beside it ("Fuji Keizai (富士経済)" and "富士経済 (Fuji Keizai)" share both); a
+    bracket that holds a remark ("reported by ...") is no name. "not stated" is no originator
+    and gives none."""
+    text = cv.normalize_text(str(name))
+    parts = [re.split(r"[(（]", text)[0].split(",")[0]]
+    parts += [
+        part
+        for part in re.findall(r"[(（]([^()（）]*)[)）]", text)
+        if not NOT_A_NAME.match(part)
+    ]
+    keys = {originator_key(part) for part in parts}
+    if keys & NO_ORIGINATOR:
+        return set()
+    return {key for key in keys if key}
+
+
+def unify_originators(items):
+    """Give the figure items that name one originator one cluster.
+
+    The cluster is that of the item the originator published itself (publisher and originator
+    agree), else that of the first item, so reprints of one estimate count once.
+    """
+    figures = [
+        (it, originator_keys(it["originator"]))
+        for it in items
+        if is_figure(it)
+        and has_figure_reading(it)
+        and isinstance(it.get("cluster"), str)
+    ]
+    groups = []
+    for it, keys in figures:
+        if not keys:
+            continue
+        joined = [group for group in groups if group["keys"] & keys]
+        merged = {"keys": set(keys), "items": [it]}
+        for group in joined:
+            merged["keys"] |= group["keys"]
+            merged["items"] = group["items"] + merged["items"]
+            groups.remove(group)
+        groups.append(merged)
+    for group in groups:
+        members = sorted(group["items"], key=items.index)
+        if len({it["cluster"] for it in members}) < 2:
+            continue
+        own = [
+            it
+            for it in members
+            if originator_keys(it.get("publisher", "")) & group["keys"]
+        ]
+        cluster = (own or members)[0]["cluster"]
+        for it in members:
+            it["cluster"] = cluster
 
 
 def check_items(run_dir, items, offline, dbs):
     """Attach item['check'] to every item: lint first, then one citation_verifier pass.
 
     The verifier sees each distinct URL once (reachability, empty quote) and each distinct
-    DOI/arXiv pair once; the quote match comes from the lint's cached-page match.
+    DOI/arXiv pair once; the quote match comes from the lint's cached-page match. A page that
+    data_search.py wrote is an API response held in the cache, so its URL is not requested
+    again (a keyed API would refuse the request without its key).
     """
     records, pending = {}, []
     for it in items:
@@ -135,7 +235,10 @@ def check_items(run_dir, items, offline, dbs):
             }
             continue
         keys = []
-        if not it.get("paper"):  # a paper item has no page to reach
+        provider = None if it.get("paper") else data_provider(run_dir, it["url"])
+        if provider:
+            it["data"] = provider
+        elif not it.get("paper"):  # a paper item has no page to reach
             keys.append("U:" + it["url"])
             records.setdefault(keys[-1], {"url": it["url"]})
         if it.get("doi") or it.get("arxiv_id"):
@@ -163,12 +266,13 @@ def check_items(run_dir, items, offline, dbs):
         for k in keys:
             sev = cv.bump(sev, results[k]["severity"])
         # the pass sends an empty quote; the lint already matched the real one
-        detail = (
-            " / ".join(
-                re.sub(r"( / )?quote: no verbatim_quote", "", results[k]["detail"])
-                for k in keys
-            )
-            or "paper abstract matched"
+        detail = " / ".join(
+            re.sub(r"( / )?quote: no verbatim_quote", "", results[k]["detail"])
+            for k in keys
+        ) or (
+            f"data page ({it['data']}) matched in the cache"
+            if it.get("data")
+            else "paper abstract matched"
         )
         it["check"] = {
             "status": {"PASS": "pass", "WARN": "warn", "CRITICAL": "fail"}[sev],
@@ -217,6 +321,7 @@ def append(run_dir, path, offline):
     for it in new:
         if isinstance(it.get("url"), str):
             it["cluster"] = item_cluster(it)
+    unify_originators(everything)
     with open(ev_path, "w", encoding="utf-8") as f:
         for it in everything:
             f.write(json.dumps(it, ensure_ascii=False) + "\n")
@@ -282,7 +387,8 @@ def failed_entries(run_dir, ordered, shape_fail, bad_files, only):
     failed += [
         {
             "id": name,
-            "reason": "file name does not match SQ{n}_web.jsonl or SQ{n}_academic.jsonl",
+            "reason": "file name does not match SQ{n}_web.jsonl, SQ{n}_academic.jsonl or "
+            "SQ{n}_data.jsonl",
         }
         for name in bad_files
     ]
@@ -341,6 +447,7 @@ def merge(run_dir, only, offline):
             it["cluster"] = item_cluster(it)
 
     ordered = [it for it in old if it.get("sq") != only] + items
+    unify_originators(ordered)
     with open(ev_path, "w", encoding="utf-8") as f:
         for it in ordered:
             f.write(json.dumps(it, ensure_ascii=False) + "\n")

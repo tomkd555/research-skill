@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""report_check.py - check report.md and write sources.md (research-team 2.1).
+"""report_check.py - check report.md and write sources.md and facts.md (research-team 3.0).
 
 Used in research-team Step 4 (before claims are selected), Step 6.3 (the machine check before
 the report is delivered) and Step 7 (again after the translation is written). Standard library
@@ -16,13 +16,22 @@ Checks on report.md (one line per failure):
     3. no sentence in verdicts.json "patch" remains verbatim
     4. every bracket that starts like a marker parses as one
     5. verdicts.json exists when claims/batch_*.json exist ("verification incomplete")
+    6. every calc marker [K1] names a line of calcs.jsonl whose inputs pass
+    7. the number trace (number_trace.py): every number of a cited sentence appears in the
+       passages or the calcs it cites, and every number of an uncited sentence in some source
+       the report cites; a derived number goes through calc.py and is cited as [K1]
 A sentence is a run of a paragraph up to its stop, a list item or a table row.
-Then sources.md: the cited items, the uncited passing items, gaps.json, the leads the
-collectors wrote to collect/leads_SQ*_*.jsonl and the search log.
+Then sources.md: the cited items, the uncited passing items, the calc ledger, gaps.json, the
+leads the collectors wrote to collect/leads_SQ*_*.jsonl, the data APIs queried, the pages no
+fetch could read, the frames' lists of what desk research does not reach, and the search log.
+Then facts.md (factbase.py): the table of the figure items, each cell copied from
+evidence.jsonl.
 Last, the counts for the final message: a "verified N: ..." line when verdicts.json exists and
 a "screened N sentences: ..." line when screen.json exists.
---translation FILE compares FILE with report.md: marker sequence, multiset of numbers and the
-count of lines starting with "#".
+--translation FILE compares FILE with report.md: marker sequence, the multiset of the values
+its numbers state (a number regrouped into the language's units, "JPY 462.0 billion" as
+"4,620億円", is the same value; an integer of 12 or less found in the translation alone, a
+month or a count English spells out, is accepted) and the count of lines starting with "#".
 
 Exit codes: 0 = all checks pass / 1 = at least one failure / 2 = usage or I/O error
 """
@@ -35,11 +44,23 @@ import os
 import re
 import sys
 
-from sentence_split import MARKER_RE, report_sentences
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import source_map  # noqa: E402
+from calc import load_calcs  # noqa: E402
+from factbase import write_facts  # noqa: E402
+from figure_numbers import scaled_values  # noqa: E402
+from number_trace import trace  # noqa: E402
+from sentence_split import (  # noqa: E402,F401
+    MARKER_RE,
+    calc_ids,
+    calc_inputs,
+    evidence_ids_of,
+    marker_ids,
+    report_sentences,
+)
 
 REQUIRED_HEADINGS = ["## Answer", "## Findings", "## Disagreements and limits"]
-BRACKET_RE = re.compile(r"\[\s*[Ee]\d[^\]]*\]")
-NUMBER_RE = re.compile(r"[0-9][0-9,.]*")
+BRACKET_RE = re.compile(r"\[\s*[EeKk]\d[^\]]*\]")
 
 
 def _configure_stdout():
@@ -50,10 +71,6 @@ def _configure_stdout():
         pass
 
 
-def marker_ids(text):
-    return [i for m in MARKER_RE.findall(text) for i in re.findall(r"E\d+", m)]
-
-
 def has_digit_outside_marker(sentence):
     # a digit glued to a preceding letter belongs to a name such as GPT-4 or H100
     return bool(
@@ -61,11 +78,15 @@ def has_digit_outside_marker(sentence):
     )
 
 
+SMALL_COUNTS = frozenset(str(n) for n in range(1, 13))
+
+
 def numbers_of(text):
-    """The numbers of a text outside markers: commas stripped, a trailing period removed."""
+    """The numbers of a text outside markers, each as the value it states: "JPY 462.0
+    billion" and "4,620億円" are one number, "462億円" is another. A translation may regroup
+    a number into its language's units and may not change its value."""
     return collections.Counter(
-        n.replace(",", "").rstrip(".")
-        for n in NUMBER_RE.findall(MARKER_RE.sub("", text))
+        f"{value:.9g}" for _, value, _ in scaled_values(MARKER_RE.sub("", text))
     )
 
 
@@ -78,7 +99,8 @@ def read_jsonl(path):
         return [json.loads(line) for line in f if line.strip()]
 
 
-def check_report(text, status_of, patch):
+def check_report(text, status_of, patch, calcs=None):
+    calcs = calcs or {}
     failures = []
     lines = text.splitlines()
     for h in REQUIRED_HEADINGS:
@@ -88,6 +110,19 @@ def check_report(text, status_of, patch):
         for i in marker_ids(s):
             if status_of.get(i) not in ("pass", "warn"):
                 failures.append(f"dangling marker {i} in: {s[:100]}")
+        for k in calc_ids(s):
+            if k not in calcs:
+                failures.append(f"dangling calc marker {k} in: {s[:100]}")
+                continue
+            bad = [
+                i
+                for i in calc_inputs(k, calcs)
+                if status_of.get(i) not in ("pass", "warn")
+            ]
+            if bad:
+                failures.append(
+                    f"calc {k} rests on {', '.join(bad)}, which did not pass, in: {s[:100]}"
+                )
     for token in BRACKET_RE.findall(text):
         if not MARKER_RE.fullmatch(token):
             failures.append(f"malformed marker: {token}")
@@ -103,12 +138,17 @@ def check_report(text, status_of, patch):
 
 def check_translation(report, translation):
     failures = []
-    a, b = marker_ids(report), marker_ids(translation)
+    a = marker_ids(report) + calc_ids(report)
+    b = marker_ids(translation) + calc_ids(translation)
     if a != b:
         failures.append(f"marker sequence differs: report {a} / translation {b}")
     na, nb = numbers_of(report), numbers_of(translation)
-    if na != nb:
-        only_a, only_b = sorted((na - nb).elements()), sorted((nb - na).elements())
+    only_a = sorted((na - nb).elements())
+    # a language writes with digits what English spells out: a month ("3月" for March), a
+    # count ("2つ" for two). Such an integer of 12 or less on the translation side is no
+    # changed figure; a figure the translation changed is still missing on the report side.
+    only_b = sorted(n for n in (nb - na).elements() if n not in SMALL_COUNTS)
+    if only_a or only_b:
         failures.append(
             f"numbers differ: only in report {only_a} / only in translation {only_b}"
         )
@@ -153,7 +193,7 @@ def lead_lines(run_dir):
     return out
 
 
-def write_sources(run_dir, evidence, cited, gaps):
+def write_sources(run_dir, evidence, cited, gaps, calcs=None, cited_calcs=()):
     by_id = {e["id"]: e for e in evidence}
     rows = [
         "| id | publisher | title | date | grade | url | check |",
@@ -185,8 +225,8 @@ def write_sources(run_dir, evidence, cited, gaps):
     out += [
         f"- {e['id']}: {e['publisher']}, {e['title']}, {e['url']}" for e in uncited
     ] or ["- none"]
+    out += ["", *source_map.calc_section(calcs or {}, cited_calcs)]
     out += [
-        "",
         "## Gaps",
         "",
         "```json",
@@ -200,7 +240,13 @@ def write_sources(run_dir, evidence, cited, gaps):
         "",
     ]
     out += lead_lines(run_dir) or ["- none"]
-    out += ["", "## Search log", ""]
+    out += [
+        "",
+        *source_map.data_section(run_dir),
+        *source_map.unreached_section(run_dir),
+        *source_map.beyond_section(run_dir),
+    ]
+    out += ["## Search log", ""]
     for path in sorted(
         glob.glob(os.path.join(run_dir, "collect", "searches_SQ*_*.jsonl"))
     ):
@@ -254,7 +300,12 @@ def main():
             with open(tpath, encoding="utf-8") as f:
                 translation = f.read()
         status_of = {e["id"]: e["check"]["status"] for e in evidence}
-        failures = check_report(report, status_of, patch)
+        calcs = load_calcs(args.run_dir)
+        failures = check_report(report, status_of, patch, calcs)
+        traced, sentences = trace(
+            args.run_dir, report, {e["id"]: e for e in evidence}, calcs
+        )
+        failures += traced
         if glob.glob(
             os.path.join(args.run_dir, "claims", "batch_*.json")
         ) and not os.path.exists(vpath):
@@ -263,8 +314,10 @@ def main():
             )
         if translation is not None:
             failures += check_translation(report, translation)
-        cited = set(marker_ids(report))
-        write_sources(args.run_dir, evidence, cited, gaps)
+        cited = set(evidence_ids_of(report, calcs))
+        cited_calcs = set(calc_ids(report))
+        write_sources(args.run_dir, evidence, cited, gaps, calcs, cited_calcs)
+        figures = write_facts(args.run_dir, evidence, cited, calcs)
     except (OSError, json.JSONDecodeError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -272,7 +325,8 @@ def main():
         print(line)
     print(
         f"{len(failures)} failures; {len(cited)} cited ids, {len(evidence)} evidence items; "
-        "sources.md written"
+        f"number trace over {sentences} sentences, {len(traced)} with an untraced number; "
+        f"sources.md written; facts.md written with {figures} figures"
     )
     try:
         for line in count_lines(args.run_dir):

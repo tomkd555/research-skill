@@ -47,6 +47,12 @@ FORMULA = {
     "growth_pct": "({b} - {a}) / {a} x 100",
     "cagr_pct": "(({b} / {a}) ^ (1 / {years}) - 1) x 100",
 }
+OPERATIONS = """operations (A and B are the ids in the order given):
+  sum        A + B + ...          diff        B - A
+  product    A x B x ...          quotient    A / B
+  share_pct  A / B x 100          growth_pct  (B - A) / A x 100
+  cagr_pct   ((B / A) ^ (1 / years) - 1) x 100, with --years
+"""
 PAIR_OPS = ("diff", "quotient", "share_pct", "growth_pct", "cagr_pct")
 
 
@@ -184,14 +190,21 @@ def parse_scales(pairs):
 def main():
     _configure_stdout()
     ap = argparse.ArgumentParser(
-        description="Derive a number from evidence items and record it in calcs.jsonl."
+        description="Derive a number from evidence items and record it in calcs.jsonl.",
+        epilog=OPERATIONS,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--list", action="store_true", help="print the ledger")
     ap.add_argument("op", nargs="?", choices=sorted(FORMULA))
     ap.add_argument("ids", nargs="*", help="evidence ids (E3) or calc ids (K1)")
     ap.add_argument("--years", type=float, help="the span for cagr_pct")
-    ap.add_argument("--scale", action="append", metavar="ID=FACTOR")
+    ap.add_argument(
+        "--scale",
+        action="append",
+        metavar="ID=FACTOR",
+        help="multiply an input whose unit stands outside its value (E4=1e6)",
+    )
     ap.add_argument("--label", help="what the result is, in a few words")
     args = ap.parse_args()
     if not os.path.isdir(args.run_dir):

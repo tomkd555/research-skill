@@ -115,8 +115,14 @@ def order_candidates(cited, evidence, priority):
 
 
 def claim_calcs(sentence, calcs):
-    """The ledger lines of the calcs a sentence cites."""
-    return [calcs[k]["text"] for k in rc.calc_ids(sentence) if k in calcs]
+    """The ledger lines of the calcs a sentence cites, each with the label that says what the
+    result is and in what unit."""
+    return [
+        calcs[k]["text"]
+        + (f"; label: {calcs[k]['label']}" if calcs[k].get("label") else "")
+        for k in rc.calc_ids(sentence)
+        if k in calcs
+    ]
 
 
 def claim_evidence(run_dir, sentence, evidence, calcs=None):
@@ -227,7 +233,8 @@ def main():
     )
     if priority:
         print(
-            f"{sum(1 for s in chosen if s in first)} screen priority sentences within the cap"
+            f"{sum(1 for s in chosen if s in first)} of {len(first)} screen priority "
+            "sentences within the cap"
         )
     return 0
 

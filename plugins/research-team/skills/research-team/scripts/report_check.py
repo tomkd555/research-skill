@@ -28,8 +28,10 @@ Then facts.md (factbase.py): the table of the figure items, each cell copied fro
 evidence.jsonl.
 Last, the counts for the final message: a "verified N: ..." line when verdicts.json exists and
 a "screened N sentences: ..." line when screen.json exists.
---translation FILE compares FILE with report.md: marker sequence, multiset of numbers and the
-count of lines starting with "#".
+--translation FILE compares FILE with report.md: marker sequence, the multiset of the values
+its numbers state (a number regrouped into the language's units, "JPY 462.0 billion" as
+"4,620億円", is the same value; an integer of 12 or less found in the translation alone, a
+month or a count English spells out, is accepted) and the count of lines starting with "#".
 
 Exit codes: 0 = all checks pass / 1 = at least one failure / 2 = usage or I/O error
 """
@@ -46,6 +48,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import source_map  # noqa: E402
 from calc import load_calcs  # noqa: E402
 from factbase import write_facts  # noqa: E402
+from figure_numbers import scaled_values  # noqa: E402
 from number_trace import trace  # noqa: E402
 from sentence_split import (  # noqa: E402,F401
     MARKER_RE,
@@ -58,7 +61,6 @@ from sentence_split import (  # noqa: E402,F401
 
 REQUIRED_HEADINGS = ["## Answer", "## Findings", "## Disagreements and limits"]
 BRACKET_RE = re.compile(r"\[\s*[EeKk]\d[^\]]*\]")
-NUMBER_RE = re.compile(r"[0-9][0-9,.]*")
 
 
 def _configure_stdout():
@@ -76,11 +78,15 @@ def has_digit_outside_marker(sentence):
     )
 
 
+SMALL_COUNTS = frozenset(str(n) for n in range(1, 13))
+
+
 def numbers_of(text):
-    """The numbers of a text outside markers: commas stripped, a trailing period removed."""
+    """The numbers of a text outside markers, each as the value it states: "JPY 462.0
+    billion" and "4,620億円" are one number, "462億円" is another. A translation may regroup
+    a number into its language's units and may not change its value."""
     return collections.Counter(
-        n.replace(",", "").rstrip(".")
-        for n in NUMBER_RE.findall(MARKER_RE.sub("", text))
+        f"{value:.9g}" for _, value, _ in scaled_values(MARKER_RE.sub("", text))
     )
 
 
@@ -137,8 +143,12 @@ def check_translation(report, translation):
     if a != b:
         failures.append(f"marker sequence differs: report {a} / translation {b}")
     na, nb = numbers_of(report), numbers_of(translation)
-    if na != nb:
-        only_a, only_b = sorted((na - nb).elements()), sorted((nb - na).elements())
+    only_a = sorted((na - nb).elements())
+    # a language writes with digits what English spells out: a month ("3月" for March), a
+    # count ("2つ" for two). Such an integer of 12 or less on the translation side is no
+    # changed figure; a figure the translation changed is still missing on the report side.
+    only_b = sorted(n for n in (nb - na).elements() if n not in SMALL_COUNTS)
+    if only_a or only_b:
         failures.append(
             f"numbers differ: only in report {only_a} / only in translation {only_b}"
         )

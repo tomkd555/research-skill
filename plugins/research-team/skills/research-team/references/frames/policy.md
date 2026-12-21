@@ -24,7 +24,7 @@ Reading before its first search.
 
 | What | Where | Route |
 |---|---|---|
-| The text of a Japanese law and its amendment status | the e-Gov law API | `data` (`egov`) |
+| The text of a Japanese law and its amendment status | the e-Gov law API (articles and supplementary provisions; the forms attached to an ordinance and their notes are on the ministry's page) | `data` (`egov`), `web` for forms |
 | The text of a rule elsewhere | EUR-Lex, the Federal Register and the eCFR, legislation.gov.uk, the national gazette | `web` |
 | What is being discussed | council and study-group materials and minutes on the ministry's site, public-comment notices and results, bills before the legislature | `web` |
 | How the rule is applied | the authority's guidelines and Q&A, enforcement announcements, court decisions | `web` |

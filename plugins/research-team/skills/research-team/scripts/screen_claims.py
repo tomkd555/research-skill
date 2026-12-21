@@ -10,7 +10,8 @@ Examples:
 
 --write: every sentence of report.md under "## Answer", "## Findings", "## Terms", "## Beyond
 the question" and "## Disagreements and limits" becomes {"sid", "section", "sentence", "evidence":
-[{"id", "claim", "quote", "context"}]} in screen/batch_{k}.json, 40 sentences per file.
+[{"id", "claim", "quote", "context"}]} in screen/batch_{k}.json, at most 40 sentences per file
+and fewer where the quoted passages are long, so a screener reads its file in one call.
 "context" is the quote with up to 400 characters of the cached page around it, the abstract
 of a paper item, or the quote alone. A study item also carries "study", the digest's line on
 its design, basis and the role of the quoted passage; a figure item carries "figure", the
@@ -49,6 +50,7 @@ LABELS = ("ok", "drift", "uncited_fact", "own", "own_cited")
 PRIORITY = ("drift", "uncited_fact", "own_cited")
 FIX = ("uncited_fact", "own_cited")
 BATCH_SIZE = 40
+BATCH_TOKENS = 18000  # one Read call returns about 25,000 tokens
 
 
 def evidence_of(run_dir, sentence, evidence, calcs=None):
@@ -70,6 +72,28 @@ def evidence_of(run_dir, sentence, evidence, calcs=None):
         if figure_line(e):
             out[-1]["figure"] = figure_line(e)[len("Figure: ") :]
     return out
+
+
+def reading_cost(row):
+    """A rough token count of a row: non-ASCII text (Japanese quotes) costs about a token a
+    character, ASCII text about a quarter of one."""
+    text = json.dumps(row, ensure_ascii=False)
+    wide = sum(1 for ch in text if ord(ch) > 127)
+    return wide * 1.2 + (len(text) - wide) * 0.3
+
+
+def batches(rows):
+    """Split the rows into files a screener reads in one call: at most BATCH_SIZE sentences
+    and about BATCH_TOKENS tokens each."""
+    out, cost = [[]], 0
+    for row in rows:
+        c = reading_cost(row)
+        if out[-1] and (len(out[-1]) == BATCH_SIZE or cost + c > BATCH_TOKENS):
+            out.append([])
+            cost = 0
+        out[-1].append(row)
+        cost += c
+    return [b for b in out if b]
 
 
 def write(run_dir):
@@ -101,10 +125,10 @@ def write(run_dir):
         if os.path.exists(old):
             os.remove(old)
     paths = []
-    for k in range(0, len(rows), BATCH_SIZE):
-        path = os.path.join(screen_dir, f"batch_{k // BATCH_SIZE + 1}.json")
+    for k, batch in enumerate(batches(rows), 1):
+        path = os.path.join(screen_dir, f"batch_{k}.json")
         with open(path, "w", encoding="utf-8") as f:
-            json.dump(rows[k : k + BATCH_SIZE], f, ensure_ascii=False, indent=2)
+            json.dump(batch, f, ensure_ascii=False, indent=2)
         paths.append(path)
     print("\n".join(paths))
     print(f"{len(rows)} sentences in {len(paths)} batches")

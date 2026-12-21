@@ -172,7 +172,10 @@ later changes to `report.md` go through Edit.
   of the subject says gets one sentence of setup. Support decides what the Answer rests on
   (grade, independent clusters); novelty decides only how much space a supported finding gets.
 - Every sentence that states a fact carries the ids it rests on, `[E3]` or `[E3, E7]`, at its
-  end.
+  end. It names its subject, so that it can be checked alone: the screeners and the verifiers
+  see one sentence at a time, and "this figure" or "the same page" tells them nothing.
+- That something does not exist or was not found ("no public share table") is a statement
+  about the run: write it without ids, as what the run did not find.
 - Write each cited sentence from the quote and its context in the digest; the item's claim
   line points to the passage and is never the source of the wording.
 - Keep the source's scope words, hedges and conditions ("most", "often", "up to", "may",
@@ -317,8 +320,13 @@ Judge the claims in the batch below, following your agent definition.
 When the request was written in a language other than English, translate `report.md` in one pass
 with the Write tool into `{RUN}/draft.{lang}.md` (`lang` an ISO 639-1 code such as `ja`):
 
-- keep every heading, every marker `[E..]` and `[K..]` in place, and every number in Arabic digits exactly as
-  in English: no conversion to 万, 千 or kanji numerals; dates stay `YYYY-MM-DD`;
+- keep every heading and every marker `[E..]` and `[K..]` in place;
+- keep every number at the value the English states, in Arabic digits. A number may be
+  regrouped into the language's own units ("JPY 462.0 billion" as "4,620億円", "6.82 million"
+  as "682万"), with the same digits and no further rounding; the check compares values, so
+  "462億円" for "JPY 462.0 billion" fails. Add no figure the English does not have; a month
+  or a count of 12 or less that the language writes in digits ("3月", "2つ") is accepted;
+  dates stay `YYYY-MM-DD`;
 - keep names that contain digits (H1, Q3, FY2025, GPT-4) as written;
 - keep verbatim quotes and proper names as they are;
 - write the field's own terms, in the register of a business report in that language.

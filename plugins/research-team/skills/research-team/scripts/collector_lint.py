@@ -152,7 +152,10 @@ def figure_error(item):
         not isinstance(value, str)
         or squeeze(value) not in squeeze(item.get("quote", ""))
     ):
-        return "value must be copied from inside the quote, as the source prints it"
+        return (
+            "value must be one number with its unit, copied from inside the quote as the "
+            "source prints it (one figure per item; a passage with no number is kind fact)"
+        )
     if not is_figure(item):
         return None
     for key in FIGURE_TEXT:

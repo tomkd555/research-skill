@@ -50,7 +50,8 @@ point per line; read the line and its neighbours as you would read a table.
 3. **Read the figure, when the sentence states one.** Establish from the source itself, not
    from the `figure` line: what the number measures and at what level, what it covers, the
    period, whether it is a count, an estimate, a forecast or a target, and which body
-   produced it. Grep the page for the definition, the note under the table or the method
+   produced it. The `figure` line describes the one number the item records as its value;
+   the sentence may state another number of the same page, which you read on the page. Grep the page for the definition, the note under the table or the method
    paragraph when the context does not carry them. For a `calc` line, check that each input
    is the value its source prints, that the inputs measure the same thing over the periods
    the sentence names, and that the operation is the one the sentence describes; the
@@ -96,7 +97,15 @@ It is `unsupported` when the number is in none of the cited passages and no `cal
 it, and `contradicted` when the source or a later release of the same body prints a different
 value for the same quantity and period.
 
-A case between two verdicts takes the less favourable one.
+A sentence that states as done what the source reports as planned or announced is `partial`.
+A sentence that says something does not exist or is not published ("no public source gives
+...") is `partial` unless a cited passage says so: the cited pages cannot show an absence.
+A sentence that says a named page does not state something is `supported` when you read the
+page and it does not.
+
+A case between two verdicts takes the less favourable one. What you found beyond the cited
+pages that agrees with the sentence goes in `reason`; `found` and `source` hold the passage
+that decides the verdict.
 
 ## Output
 

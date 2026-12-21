@@ -151,6 +151,44 @@ def era_years(text):
     return out
 
 
+KANJI_DIGIT = {c: i for i, c in enumerate("〇一二三四五六七八九")}
+KANJI_RUN_RE = re.compile(
+    r"[〇一二三四五六七八九十百千万億兆]+(?=[年月日円人社件条項号倍歳名個回期割分%])"
+)
+
+
+def kanji_value(run):
+    """The value of a number written in kanji: "三十一" is 31, "千万" is 10,000,000, "二〇二七"
+    is 2027. None for a run that holds no number (a lone 万, 億 or 兆)."""
+    if not any(c in KANJI_DIGIT or c in JA_SMALL for c in run):
+        return None
+    if len(run) > 1 and all(c in KANJI_DIGIT for c in run):
+        return int("".join(str(KANJI_DIGIT[c]) for c in run))
+    total = section = num = 0
+    for c in run:
+        if c in KANJI_DIGIT:
+            num = num * 10 + KANJI_DIGIT[c]
+        elif c in JA_SMALL:
+            section += (num or 1) * JA_SMALL[c]
+            num = 0
+        else:
+            total += (section + num or 1) * JA_BIG[c]
+            section = num = 0
+    return total + section + num
+
+
+def kanji_numbers(text):
+    """Rewrite the kanji numbers that stand before a counter or a unit in Arabic digits, as
+    the text of a Japanese law writes them: "令和九年三月三十一日" becomes "令和9年3月31日",
+    "一兆円以上" becomes "1000000000000円以上"."""
+
+    def digits(m):
+        value = kanji_value(m.group(0))
+        return m.group(0) if value is None else str(value)
+
+    return KANJI_RUN_RE.sub(digits, text)
+
+
 class Pool:
     """The numbers of the passages a sentence cites."""
 
@@ -161,7 +199,7 @@ class Pool:
     def add(self, text):
         if not text:
             return
-        text = str(text)
+        text = kanji_numbers(str(text))
         for t in number_tokens(text):
             if t["kind"] == "year":
                 self.years.add(t["key"])
@@ -201,13 +239,11 @@ def untraced(sentence, pool):
     ]
 
 
-def parse_value(text):
-    """Return (value, is_percent) for the one number of an item's `value`.
-
-    Raises ValueError when the text holds no number or more than one (a range, two figures).
-    """
+def scaled_values(text):
+    """Every number of a text as (start, value, is_percent), each read with its scale:
+    "1兆2,000億" is 1.2e12, "3.4 billion" is 3.4e9, "3割" is 30 percent."""
     text = nfkc(text)
-    found = []  # (start, value, is_percent)
+    found = []
     work = text
     for m in list(JA_COMPOUND_RE.finditer(work)):
         found.append((m.start(), ja_compound_value(m.group(0)), False))
@@ -229,6 +265,15 @@ def parse_value(text):
             after = after[suffix.end() :]
         percent = bool(re.match(r"\s*(%|percent|per cent|パーセント)", after))
         found.append((m.start(), value, percent))
+    return sorted(found)
+
+
+def parse_value(text):
+    """Return (value, is_percent) for the one number of an item's `value`.
+
+    Raises ValueError when the text holds no number or more than one (a range, two figures).
+    """
+    found = scaled_values(text)
     if not found:
         raise ValueError(f"no number in {text!r}")
     if len(found) > 1:

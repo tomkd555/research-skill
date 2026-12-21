@@ -9,7 +9,8 @@ goes through the same extraction and normalisation as citation_verifier.py, so c
 quote check matches by construction, with no reliance on the agent following an instruction.
 
 PDFs are cached through pypdf when it is installed. Pages whose text cannot be taken
-(JavaScript-rendered, paywalled, a PDF without pypdf, an image or other binary type) come
+(JavaScript-rendered, paywalled, a PDF without pypdf, a PDF whose fonts give no readable text,
+an image or other binary type) come
 back with a status and no file; find another copy or another source for those
 (research-collector.md).
 
@@ -36,6 +37,7 @@ import pathlib
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 import zlib
@@ -53,8 +55,43 @@ from page_extract import body_text, decompress, extract_local_text
 WRAP_WIDTH = 200  # target line length; one grep hit is one line of reading
 MIN_CHARS = 400  # below this, the body was not really fetched (JS-rendered, paywalled)
 DEFAULT_WORKERS = 4
+GARBLED_SHARE = (
+    0.1  # above this share of unmapped characters, the text layer is not text
+)
 BREAK_CHARS = (" ", ".", ",", ";", "。", "、", "）", "」")
 NUMBER_CHARS = frozenset("0123456789.,%")
+
+
+def garbled_share(text):
+    """Share of the non-space characters that are control, private-use or unassigned.
+
+    A PDF whose fonts carry no Unicode mapping extracts to such characters: the text is long
+    enough to pass the length check and holds nothing a quote could be matched against.
+    """
+    body = [c for c in text if not c.isspace()]
+    if not body:
+        return 0.0
+    bad = sum(
+        1
+        for c in body
+        if c == "\ufffd" or unicodedata.category(c) in ("Cc", "Co", "Cn")
+    )
+    return bad / len(body)
+
+
+def garbled_result(url, text):
+    """The result for a text layer that is mostly unmapped characters, else None."""
+    share = garbled_share(text)
+    if share <= GARBLED_SHARE:
+        return None
+    return {
+        "url": url,
+        "status": "unreadable",
+        "path": None,
+        "chars": len(text),
+        "detail": f"{share:.0%} of the extracted characters are unmapped (a font "
+        "without a text encoding); find an HTML copy or another source",
+    }
 
 
 def _inside_number(s, p):
@@ -219,6 +256,9 @@ def fetch_one(url, run_dir, timeout, min_chars, force, throttle):
                 else " (JavaScript-rendered or paywalled; find another copy or source)"
             ),
         }
+    garbled = garbled_result(url, text)
+    if garbled:
+        return garbled
 
     _write_cache(path, url, text)
     return {
@@ -286,6 +326,9 @@ def ingest_one(path, run_dir, min_chars=MIN_CHARS, force=False):
             "chars": len(text),
             "detail": f"only {len(text)} characters of body",
         }
+    garbled = garbled_result(url, text)
+    if garbled:
+        return garbled
 
     _write_cache(cache_path, url, text)
     return {

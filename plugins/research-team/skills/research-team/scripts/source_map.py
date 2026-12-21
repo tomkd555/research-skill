@@ -25,18 +25,19 @@ def cell(v):
 
 def log_rows(path):
     """The JSON objects of a log file; a broken line is skipped."""
-    rows = []
     try:
         with open(path, encoding="utf-8") as f:
-            for line in f:
-                try:
-                    obj = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(obj, dict):
-                    rows.append(obj)
-    except OSError:
-        pass
+            lines = f.readlines()
+    except OSError:  # a run that logged nothing has no such file
+        return []
+    rows = []
+    for line in lines:
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict):
+            rows.append(obj)
     return rows
 
 
